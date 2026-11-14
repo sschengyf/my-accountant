@@ -1,0 +1,374 @@
+# PLAN: 提高交易分类准确率
+
+## 背景
+
+当前流程：`Payee + Memo + Tran Type` 拼成文本 → `all-MiniLM-L6-v2` 句向量 → 每家银行一个 LogisticRegression（ONNX）→ 类别。
+
+用 2025-10 ~ 2026-10 的 ASB / ANZ 数据（labeller 输出）分析得到的结论：
+
+| 发现 | ASB | ANZ |
+|---|---|---|
+| 银行交易数 | 1279 | 427 |
+| 转账行（训练时被丢弃，线上却会被硬分一个类别） | 153（12%） | 36（8%） |
+| 因账本日期差 1–3 天而匹配失败 | 3 | 39（9%） |
+| 同日同金额且类别不同的冲突 | 0 | 0 |
+| 类别数 / 其中样本 < 10 的 | 38 / 17 | 25 / 20 |
+| 时间切分（测试 2026-09~10）：商户在历史中出现过 | 69% | 57% |
+| 上述已知商户按历史多数类别查表的准确率 | 92% | 100% |
+
+其他问题：
+
+- 类别分隔符：MoneyWiz 现在导出 `►`，但导入使用 `>`（已确认），线上模型输出的也是 `>`。
+- 标签噪音：`Refund` / `Refund ► Other`、`Refund ►  Groceries`（双空格）、`Donation` / `Social/Gift/Donation`、`Bills > Gas, Bills > Electricity` / `Bills > Electricity, Bills > Gas` 等。
+- `categorizer.ts` 取概率时 `slice` 少取最后一个类别（bug）。
+- 句向量 + 一两千条数据，对**没见过的商户**基本无能为力，而这正是查表覆盖不到的部分。
+- 转账识别：ANZ 转账行的 Payee 中常含对方账号（79 行中 45 行）；ASB 转账行中没有账号，只能靠文本识别。去掉数字后，ASB 一半的转账文本对应不止一个账户。
+- `index.ts` 把上传文件写到相对路径 `uploads/`，解析失败时文件不会被删除。
+- 银行流水解析在 labeller 和 categorizer 中各有一份实现，商户名提取规则也重复，而且**已经不一致**：
+  - ASB：两边都用 xlsx 读取，但 categorizer 不做日期规范化（输出 `3/23/26`），labeller 输出 `2026/03/23`。
+  - ANZ：categorizer 直接按逗号切分，不处理引号；labeller 用 xlsx 加日期补丁。
+  - Kiwibank：两边的字段映射一致。
+- 账号位置（2026-11-12 检查 ANZ、Kiwibank 样本）：ASB 在文件头；ANZ 只在文件名开头（`<账号>_Transactions_<起>_<止>.csv`），内容里没有；Kiwibank 文件名开头（`<账号>_<起>_<止>.csv`）和每行的 `Account number` 列都有，另有 `Other Party Account Number`（样本 46 行中 45 行有值）。两份样本的表头都与现有解析器一致；ANZ 样本没有带引号的字段。
+  
+  两边结果不一致会导致训练数据与线上推断的商户键对不上，且不会报错。
+- 金融数据散落在 `packages/js-bank-statement-labeller/files/` 和 `packages/transaction-modeller/notebooks/data/` 等多处。
+- 账户（MoneyWiz 名称）：
+  | 银行 | 账户（每月上传流水） |
+  |---|---|
+  | ASB | ASB Functor Limited、ASB Budget、ASB GST、ASB Pool |
+  | ANZ | ANZ go、ANZ budget、ANZ regular income |
+  | Kiwibank | Kiwibank free-up、Kiwibank saving、Kiwibank reserver、Kiwibank Offset |
+
+  投资平台 Investnow、Investnow - Functor、Interactive Broker - Functor Limited 只作为转账对象，不上传流水。同一银行内、不同银行之间都有互相转账。
+- 账户有对公也有对私。例如 `ASB Functor Limited` 是公司账户，但也有个人消费（一年里 `Dining/Eating Out` 277 笔、`Groceries` 181 笔，`Company cost` 176 笔）。同一商户在不同账户里的类别可能不同，而“是否公司开销”只看商户名判断不出来。
+- 目前每个账户单独生成一个 CSV 导入 MoneyWiz，转账在导入后手动修改。
+- MoneyWiz 导入测试（2026-11-12，虚构数据，临时账户）：
+  - `Transfers` 列填对方账户名 → 识别为转账，并自动在对方账户生成另一边。
+  - 转账两边**日期和金额都相同**时合并为一笔（同一文件内、分两次导入都如此）；同一天两笔相同金额的转账正确地保留为两笔。
+  - 两边**日期不同**（跨行转账常见）时变成**两笔**，余额被重复计算。
+  - 日期格式下拉框随文件内容变化；`YYYY-MM-DD` 与 `YYYY/MM/DD` 选 `YYYY-MM-DD` 都能正确导入；日期都 ≤ 12 号时默认选中的是错误的 `YYYY-DD-MM`。
+  - `Category` 为空 → 显示为 No Category；未知列（`Probability`、`Suggested Category`、`Source`）不影响导入，但 MoneyWiz 不认识这些列，信息不会进入 MoneyWiz。
+  - `Description` 列能导入（2026-11-14，`test-7-description.csv`），用于待确认的建议（设计决定 11）。
+
+## 目标
+
+1. 转账不再被分到消费类别，而是填入 MoneyWiz 的 `Transfers` 列；拿不准的转账标为待确认。
+2. 已知商户直接查历史，准确率接近查表上限。
+3. 新商户由本地 LLM（Ollama `qwen3.6:35b`，与 categorizer 在同一台电脑）分类，自训练 ONNX 作为降级兜底。
+4. 拿不准的交易明确标为“待确认”，而不是硬猜。
+5. 有一个可重复运行的评估脚本，每次改动都能用数字比较。
+6. **一次处理所有账户**：一个月里 11 个账户的流水一起上传，生成**一个** CSV，在 MoneyWiz 导入一次；账户间转账自动配对，不重复、不需要手动修改。
+
+不在本计划范围：投资平台的流水解析；合并多家银行训练 ONNX；工具链迁移（见“工具链”）。
+
+## 总体设计
+
+### 分层分类
+
+```mermaid
+flowchart TD
+  T["一笔交易"] --> R{"1. 账户规则<br/>命中几个账户？"}
+  R -->|恰好 1 个| TR["Transfers = 对方账户"]
+  R -->|多个| Q
+  R -->|0 个| H{"2. 历史查表"}
+  H -->|转账，对方账户一致| TR
+  H -->|转账，对方账户不确定| Q
+  H -->|消费类别，一致性达到阈值| HC["历史类别"]
+  H -->|没见过 / 不一致| M["3. 分类器<br/>Ollama → 失败或超时则 ONNX"]
+  M -->|合法且置信| MC["预测类别"]
+  M -->|非法 / 不确定 / 都失败| Q["4. 待确认"]
+  TR --> PAIR["5. 转账配对（全批次）<br/>只输出转出一边"]
+```
+
+每笔交易的结果都带上来源（`source`: `account-rule` / `history` / `llm` / `onnx` / `review`），评估和排查都依赖它。**被判断为转账的交易绝不进入第 3 层**：分类器的类别列表里没有转账。
+
+### 关键设计决定
+
+1. **商户键（payee key）**：小写、去掉数字和 `*#`、合并空格。ASB 用 `Payee`，ANZ 用 parser 已提取的 `Payee`。查表、评估分组都用这个键。
+2. **配置与数据分开**，都在仓库根目录，由各个包共用：
+   ```
+   config/            CONFIG_DIR，你维护；gitignore（*.example.json 除外）
+     accounts.json
+     categories.json
+   data/              DATA_DIR，内容全部 gitignore
+     raw/             原始 CSV（你放入，长期保留）
+       moneywiz.csv                      所有账户的 MoneyWiz 导出（一份，每次覆盖；导出时日期选 YYYY/MM/DD）
+       asb-functor-limited/              每个上传账户一个目录（共 11 个），只放银行流水
+         statement-2025-10_2026-10.csv   首次的 1 年导出
+         statement-2026-11.csv           之后每月一个完整自然月
+       anz-go/
+       kiwibank-offset/
+       ...
+     labelled/        labeller 输出，每个账户一个文件（如 asb-functor-limited.csv）
+     baseline/        阶段 0 迁移前保存的输出
+     eval/            切分结果、临时模型、评估报告
+     history.json     线上查表用
+   ```
+   - 所有 CLI、脚本和服务都读 `CONFIG_DIR` / `DATA_DIR`，默认值为上面两个目录；modeller 的 Docker 容器挂载 `data/`。
+   - 各个包不再自己存放数据；`labelled/`、`eval/`、`history.json` 都可以从 `raw/` 重新生成，备份只需 `config/` 和 `data/raw/`。
+   - `raw/` 下的目录名为 `<银行>-<账户 slug>`，银行前缀（`asb` / `anz` / `kiwibank`）决定用哪个解析器，账户名取自 MoneyWiz 账本的 `Account` 列，因此 labeller 不需要读取配置。
+   - 同一账户的流水文件日期范围不能重叠：labeller 发现重叠时报错并停止，**不自动去重**（同一天同一商户同金额的两笔交易是合法的）。
+   - 服务每次请求重新读取配置和历史，改完立即生效，无需重启。
+   - **缺失或损坏时降级**：某个文件不存在或校验失败，对应的层跳过并记录一条警告（不含内容），服务照常运行。启动时打印每个文件的加载状态。
+3. **`accounts.json`**：你所有的 MoneyWiz 账户，每个一条。同一个列表同时描述“上传流水的账户”和“转账的对方账户”（对方账户也是你自己的账户）。
+   ```json
+   {
+     "accounts": [
+       {
+         "moneyWizName": "ASB Functor Limited",
+         "bank": "asb",
+         "accountNumber": "<本账户账号>",
+         "notes": "公司账户，也用于部分个人消费。<你的判断规则>",
+         "identifiers": ["<作为转账对象时的账号或文本>"]
+       },
+       { "moneyWizName": "Investnow", "identifiers": ["<账号或文本>"] }
+     ]
+   }
+   ```
+   - `bank`、`accountNumber`（上传流水的账户才有）：用于识别上传的文件属于哪个账户（设计决定 15）。有 `bank` 的账户即“上传账户”，其余只是转账对象。
+   - `identifiers`（可选）：不区分大小写的子串，匹配 `Payee + Memo`，可以写账号也可以写文本，用于识别转给这个账户的交易。
+   - `notes`（可选）：你对这个账户的说明和分类规则（例如哪些算 `Company cost`），分类该账户的交易时写进 LLM 提示。随时可改，下次请求生效。
+   - 加载时校验：每个 identifier 至少 4 个字符，各账户之间不重复；`moneyWizName` 不重复。否则整个文件按“校验失败”处理。
+   - 一笔交易命中多个账户 → 待确认。
+   - 规则未命中时由历史兜底：历史中该商户键是转账，且对方账户占比达到阈值 → 转账；是转账但对方账户不一致 → 待确认，`Description` 写候选账户。
+4. **`categories.json`**：合法类别列表（分类器只能从中选）、可选的类别说明（写进 LLM 提示，例如“哪些算 Company cost”）、旧标签别名（`"Donation": "Social/Gift/Donation"`）。初版由脚本从现有数据生成，你再修改。
+5. **类别规范化**（唯一一份，在 core 中），分两级：
+   - **格式规范化**：`►` 转换为 ` > `、合并多余空格。labeller 输出只做这一级，因此 labeller 不需要读取任何配置。
+   - **完整规范化**：格式规范化 + 应用 `categories.json` 别名。用于历史生成、**查表结果**、**所有分类器的输出**、评估时的标准答案，之后再与 `categories.json` 校验。这样改了类别名或别名之后，旧的历史和旧的 ONNX 模型也能对上。
+6. **历史查表**：`history.json` **按账户分开**，记录 账户 → 商户键 → 各类别（或转账账户）计数。训练和历史的账户来自 labeller 输出的 `Account` 列；线上来自 `/upload` 的 `account` 参数。`account` 缺失或不在 `accounts.json` 中时，跳过历史层并在处理汇总中警告。多数占比 ≥ 阈值（初定 0.8，由评估调整）才采用。由 `build-history` 脚本从 labeller 输出生成：原子写入；遇到 `categories.json` 中不存在的类别时列出来。
+7. **分类器接口**：`Classifier` 接口，实现 `OllamaClassifier` 和 `OnnxClassifier`；调用方只依赖接口。`OLLAMA_URL`、`OLLAMA_MODEL` 来自环境变量，未配置时只用 ONNX。
+8. **Ollama 调用**：
+   - `/api/chat`，用 JSON schema 约束输出 `{ category, confident }`，`temperature: 0`，关闭思考模式。
+   - 提示包含类别列表、类别说明、该账户的 `notes`、每个类别几个**同一账户**的历史商户例子（只取自构建历史所用的数据），以及交易的商户、去掉数字后的 Memo、类型、金额。不含账号、日期。
+   - 同一份文件内**按商户键去重**后再调用，结果套用到该商户的所有交易。
+   - 单次请求超时 30 秒，整份文件总截止时间 3 分钟（均可由环境变量配置）。超过截止时间后剩下的交易走 ONNX。不重试，失败即降级。
+   - 初版逐个商户串行请求（Ollama 同时也在服务简报 agent），太慢再考虑批量。
+9. **输出不可信**：分类器返回的类别经规范化后不在 `categories.json` 中、格式不对或 `confident: false` → 待确认。商户名等外部文本只作为数据放进提示。
+10. **失败降级**：Ollama 超时或出错 → ONNX；ONNX 也失败 → 待确认。单笔失败不影响整份文件。
+11. **待确认在 CSV 中的表示**：`Category` 留空，建议写入 `Description`（MoneyWiz 会导入并导出这一列；现有 CSV 中它一直为空），内容用英文、只用 ASCII 字符，以 `[Review]` 开头，例如 `[Review] Suggested: Food & Dining > Groceries (history 72%)`、`[Review] Possible transfer -> ANZ go / ASB Budget`。导入后这些交易显示为 No Category，可在 MoneyWiz 中搜索 `[Review]` 找到，由你手动处理。不新增 MoneyWiz 不认识的列：`Probability`、`Source` 等调试信息只放在处理汇总和评估报告中。不输出的待确认行（如配不上的转入）只出现在处理汇总里。
+12. **评估方法**：两个评估集，各有用途：
+    - **时间切分**：以数据中最晚的交易日期为准（不读系统时钟），最后 2 个月为测试集，之前的数据用于构建历史和训练。测**端到端**：总体准确率、各层覆盖率和准确率、转账识别、转账被误分为消费类别的笔数、被规则误判为转账的笔数。ANZ 测试集只有约 54 笔，数字只作参考。
+    - **商户分组切分**：固定随机种子，抽 25% 的商户作为测试集，这些商户的所有交易都不参与训练和历史构建。只测**第 3 层分类器**：准确率（不含待确认）、待确认比例、平均和总耗时。
+    - 两套报告都**按账户**分别输出。
+    - 评估脚本用 TypeScript 写在 categorizer 里，直接跑线上同一套分层代码；ONNX 用 Python 在对应训练集上重新训练。一条命令（`eval-all`）完成切分 → 训练 → 评估。
+13. **每月流程**：MoneyWiz 导入并整理完一个月后，把该月的银行流水存为 `data/raw/<账户目录>/statement-YYYY-MM.csv`，用最新的 MoneyWiz 导出（所有账户）覆盖 `data/raw/moneywiz.csv` → labeller → `build-history`，后两步合并成一条命令 `refresh-history`。写进 README。不刷新的话新商户永远不会进入历史。
+14. **处理汇总**：`/upload` 在返回 CSV 的同时返回汇总：每个文件识别到的账户、各来源笔数（`account-rule` / `history` / `llm` / `onnx` / `review`）、转账配对数、导入提示（“日期格式请选 YYYY-MM-DD”）和警告（如“Ollama 不可用，已降级到 ONNX”“`history.json` 缺失”“文件无法识别账户”“所有日期都 ≤ 12 号，默认日期格式是错的”）。放在响应头 `X-Categorize-Summary`（JSON）中，入口（Discord）直接展示给你，避免服务静默降级而你察觉不到。
+15. **多账户批处理**：`/upload` 一次接收多个流水文件，生成一个 CSV（`Account` 列为 MoneyWiz 账户名）。每个文件对应的账户：
+    - ASB：文件头 `Bank ..; Branch ..; Account ..`；
+    - Kiwibank：内容中的 `Account number` 列（所有行必须一致，否则报错）；
+    - ANZ：内容里没有账号，用上传时的原始文件名开头的账号（银行导出的文件名，不要改名）；
+    - 都按 `accountNumber` 匹配（比较前去掉空格和 `-`，并统一后缀位数）。解析器只接收字符串，所以 ANZ 的文件名由 `/upload` 层取出后传给识别函数，不进解析器；
+    - 识别不了的文件不处理，在汇总中报错；其余文件照常处理（与它相关的转账配不上，会进待确认）。
+16. **转账配对与输出**（在分层分类之后）：
+    - 有对方账号时（目前只有 Kiwibank 的 `Other Party Account Number`，解析为 `counterpartyAccount`）：对方账号命中 `accounts.json` 中的账户即确定为转给该账户，优先于文本规则和历史；配对时仍要求金额相同、正负相反、日期相差 ≤ 3 天。
+    - 配对条件（没有对方账号时）：两个上传账户之间，金额相同、正负相反，日期相差 ≤ 3 天，且至少一边经账户规则或历史识别为“转给对方账户”。多个候选时取日期最近的；仍有并列则都进待确认。
+    - **配对成功只输出转出那一边**（`Transfers` = 对方账户），转入行不输出；MoneyWiz 会自动生成另一边。原因：测试证明两边日期不同时 MoneyWiz 会重复记账。代价：转入方的日期取转出日期，可能比实际到账早一两天，月底余额不受影响。
+    - 转出行配不上：照常输出（它会自动生成另一边，对方的转入可能在下个月出现）。
+    - 转入行配不上：对方是**上传账户**时进待确认，提示“可能已在上月导入或对方流水缺失”，不输出；对方是**非上传账户**（投资平台）时照常输出为转账。
+    - 同一天多笔相同金额的转账按一对一配对，不合并。
+17. **日期输出格式**：CSV 日期为 `YYYY-MM-DD`（core 内部已统一为 `YYYY/MM/DD`，只需换分隔符），导入时选 `YYYY-MM-DD`。
+
+### 包结构
+
+```mermaid
+flowchart LR
+  CORE["js-bank-statement-core"]
+  L["js-bank-statement-labeller"] --> CORE
+  C["js-bank-statement-categorizer"] --> CORE
+  S["js-slack-bot"] -.->|HTTP| C
+```
+
+- **`js-bank-statement-core`（新建）**：只放 labeller 与 categorizer 都要用、且必须完全一致的纯函数，不做 I/O。
+  - `src/transaction/`：`Transaction` 类型
+  - `src/parsers/`：银行流水 CSV 文本 → `Transaction[]`。以 labeller 和 categorizer 现有实现为参考统一行为：**只支持 CSV**（不依赖 xlsx）；三家银行共用一个处理引号的 CSV 行解析函数；`Date` 一律为 `YYYY/MM/DD`。labeller 和 categorizer 都改用它。
+  - `src/categories/`：类别格式规范化、完整规范化（含别名）与校验
+  - `src/payee/`：商户键规范化
+  - 读文件由调用方负责，core 只接收字符串。
+- labeller、Slack bot、modeller 的职责不变；Slack bot 不依赖 core。
+- 构建顺序由 `lerna run build` 按依赖处理；categorizer 的 Docker 镜像在阶段 5 加入 core 的构建。
+
+### 代码约定
+
+- **按领域分目录**，每个目录通过 `index.ts` 暴露小的公开 API，其他目录只从 `index.ts` 引入；跨包只从包的入口引入。categorizer 计划结构：
+  - `src/config/`：读取并校验 `accounts.json`、`categories.json`
+  - `src/history/`：`history.json` 的生成与查表
+  - `src/classifiers/`：`Classifier` 接口、`onnx/`、`ollama/`
+  - `src/pipeline/`：分层编排、`source` 字段
+  - `src/money-wiz/`：CSV 生成（现 `money-wiz-file-generator.ts` 移入）
+  - `src/eval/`：评估脚本
+  - 依赖方向：`pipeline` → `classifiers` / `history` / `config`；这三者互不引用，都可以依赖 core；`index.ts`（HTTP）只依赖 core 的 `parsers`、`pipeline`、`money-wiz`。
+- **纯函数为主**：规范化、规则匹配、查表、CSV 生成都是纯函数；读文件、HTTP、ONNX 推理放在边缘。函数只接收用到的参数（例如 `Pick<Config, 'accounts'>`）。
+- **预期内的错误是返回值**：配置校验失败、Ollama 超时、输出非法等返回 `{ ok: false, error }`，不抛异常；只有编程错误才抛。
+- **不修改输入**：用 `map` / `filter`，排序前先复制。
+- `DATA_DIR` 中的文件**原子写入**（先写临时文件再 rename）。
+- 单元测试放在代码旁边（`foo.ts` → `foo.test.ts`），共享样例放 `test/fixtures/`，只用虚构数据，不放真实流水。
+- 日志集中脱敏：账号、商户名、金额不进日志；只记录数量和来源统计。
+- 这些约定在阶段 0 写入新建的 `AGENTS.md`。
+
+### 工具链
+
+仓库现状是 yarn + Lerna、CommonJS、jest、prettier，没有 ESLint。全局偏好是 pnpm、ESM、`#/` 子路径导入、用 ESLint 强制模块边界。
+
+**决定：本计划沿用仓库现状**，不做迁移，避免和准确率改进混在一起。模块边界暂时靠 `index.ts` 约定和代码审查保证。工具链迁移放入 Backlog，单独规划。
+
+### 部署与过渡
+
+- **GCP 冻结在当前版本**：本计划期间不再触发 `Deploy js-bank-statement-categorizer` workflow，Slack 继续使用现有版本，直到 Discord 入口稳定后下线 Slack 和 GCP。
+- 新版本只在本地 Docker 运行。
+
+### 将来的扩展
+
+- 多用户 / 多实例：配置和数据都按目录隔离，`CONFIG_DIR` / `DATA_DIR` 指向不同目录即可。
+- 换模型或换云端 LLM：新增一个 `Classifier` 实现。
+- 回到云端部署：配置和数据通过 Secret Manager / 存储卷挂载；缺失时已有降级行为。
+- 入口：categorizer 保持纯 HTTP 服务，Slack / Discord 只是适配器。
+
+## 阶段
+
+### 每个阶段通用的完成标准
+
+- 每个功能实现后运行 `/code-review` 审查它的 diff，修复发现的问题后才算完成。
+- 阶段结束时用 `code-reviewer` agent 对照本计划、`AGENTS.md` 审查整个阶段的 diff。
+- 涉及的所有包：单元测试通过、`tsc` 通过、prettier 格式检查通过。
+- 同步更新 README、`CLAUDE.md` 和相关包的 README。
+- 新定下的约定写入 `AGENTS.md`；设计有变化时先改本文件再改代码。
+- 如实报告验证情况：单元测试、真实数据运行，还是没有验证。
+- 你本人试用过才算阶段完成；提交由你决定，计划和代码分开提交。
+
+### 阶段 0：共享包 `js-bank-statement-core`
+
+1. 建立 `config/`、`data/` 目录与 gitignore；经你同意后，把 `labeller/files/` 和 `transaction-modeller/notebooks/data/` 中的文件按设计决定 2 的命名移到 `data/raw/<账户目录>/`（例如 `ASB-raw-1-y.csv` → `asb-functor-limited/statement-2025-10_2026-10.csv`，`ASB-mw-1-y.csv` / `ANZ-mw-1-y.csv` 只是单账户的旧导出，用于阶段 0 基线；之后由你导出一份所有账户的 1 年 `moneywiz.csv` 替代）。
+2. **保存基线**（改任何代码之前）：用当前代码生成 ASB、ANZ（以及 Kiwibank，如有数据）的 labeller 输出，和 categorizer 返回的 MoneyWiz CSV，存入 `data/baseline/`。
+3. 列出 labeller 与 categorizer 两份解析实现的所有差异（字段映射、日期、引号处理），由你确认以哪边为准。
+4. 新建 `AGENTS.md`，写入“包结构”“代码约定”“工具链”“部署与过渡”的内容。
+5. 新建 `packages/js-bank-statement-core`（TypeScript、CommonJS、jest，与现有包一致）：`Transaction` 类型（含可选的 `counterpartyAccount`，Kiwibank 解析器填写）、共用的 CSV 行解析函数（处理引号，三家银行都用它，替换 ANZ 现在的 `split(',')`）、三家银行的解析器（按第 3 步的结论统一）及测试。解析器接收字符串，读文件由调用方负责。
+6. categorizer 改用 core 的解析器，删除自己的副本；收到非 CSV 文件时返回清楚的错误信息。
+7. labeller 改用 core 的解析器解析流水，删除 `parseAnzRow`、`fixAnzDateCells` 等重复实现（账本仍用现有方式读取）；输入输出路径默认指向 `data/`。
+8. 更新根 README 的包列表、`CLAUDE.md` 的架构说明（流水只支持 CSV）。
+
+**验收标准**
+
+- 三个包的单元测试、`tsc` 都通过；`lerna run build` 能按顺序构建。
+- labeller 新输出、categorizer 返回的 MoneyWiz CSV 都与 `data/baseline/` 逐行一致，差异只能来自第 3 步你已确认的项（日期格式不算差异：`formatDate` 会把 `YYYY/MM/DD` 转回 `M/D/YY`）。
+- 上传 xlsx 文件时返回明确的错误信息。
+- 解析器测试覆盖：带引号且含逗号的字段（三家银行）、Kiwibank 的 `counterpartyAccount`。
+- 你本人运行一次 labeller 和 categorizer。
+
+### 阶段 1a：数据质量
+
+1. 修复 `categorizer.ts` 概率 `slice` 的 bug，并补单元测试。
+2. 类别规范化（格式 / 完整两级）与商户键规范化函数放入 core（`src/categories/`、`src/payee/`）。
+3. labeller：
+   - 按账户目录处理：读取该目录下所有 `statement-*.csv`，以及 `data/raw/moneywiz.csv` 中 `Account` 等于该账户的行（跳过 `Name` 非空的账户汇总行），输出 `data/labelled/<账户目录>.csv`；流水文件日期范围重叠时报错并停止。
+   - 输出新增 `Account` 列（取自账本的 `Account`）。
+   - 第一轮：全部精确匹配（日期 + 金额），每条账本记录只能被匹配一次。
+   - 第二轮：对剩下的行在 ±3 天内找同金额的账本记录，取日期最近的；有多条候选且类别不同时留空，计为“有歧义”。
+   - 输出新增 `Transfers` 列，保留转账行；类别只做格式规范化。
+   - 运行结束打印汇总：精确匹配、误差匹配、有歧义、未匹配、转账各多少行。
+4. 生成 `config/categories.example.json`（虚构示例）和你的初版 `config/categories.json`（从数据生成，含建议的别名，由你修改）。
+
+**验收标准**
+
+- 对现有 1 年数据：精确匹配行数与背景一致（ASB 1118、ANZ 348，一对一匹配造成的差异逐条说明）；误差匹配约找回 ANZ 39 行、ASB 3 行；ANZ 未匹配行 < 5（不含转账）。
+- 单元测试覆盖：两轮匹配（含歧义、一对一）、日期重叠检测、类别规范化、概率修复。
+- 你本人运行一次 labeller 并查看汇总，审阅初版 `categories.json`。
+
+### 阶段 1b：评估基线
+
+1. 训练脚本：把 notebook 的训练步骤整理成非交互的 `train.py <labelled.csv> <out-dir>`（notebook 保留），在 transaction-modeller 的 Docker 镜像中运行，挂载 `data/`。
+2. 切分脚本：`data/labelled/` → `data/eval/` 下时间切分和商户分组切分两套 `train.csv` / `test.csv`。
+3. 评估脚本 `eval`：按设计决定 12 输出两套报告。
+4. `eval-all` 一条命令完成切分 → 训练 → 评估。
+5. 测出**现有方案**（只用 ONNX，在各自训练集上重新训练）的基线，写入本文件。
+
+**验收标准**
+
+- `eval-all` 对 ASB、ANZ 都能跑出两套报告，基线数字写入本文件。
+- 切分脚本的单元测试：商户分组切分中训练集和测试集没有共同的商户键；固定种子结果可重复。
+- 你本人运行一次 `eval-all`。
+
+### 阶段 2a：账户规则 + 历史查表 + 待确认
+
+1. `accounts.json` 加载、校验与转账识别（规则优先、历史兜底、冲突待确认）。你为 `ASB Functor Limited` 和 `ANZ go` 写初版 `notes`，并为各转账对象填写 `identifiers`。
+2. `build-history` 脚本与按账户的查表层（查表结果经完整规范化与校验）；`refresh-history` 一条命令完成每月刷新。
+3. 分层流水线（暂时只有 ONNX 作为第 3 层，输出经完整规范化与校验）和 `source` 字段。**本阶段流水线只供评估脚本使用，`/upload` 保持原样**，到阶段 3 与新 CSV 格式一起切换。
+4. 配置 / 数据文件缺失或损坏时的降级与启动状态日志。
+5. 用一整年规范化后的数据重新训练线上 ONNX 模型：`train.py` 输出到 `transaction-modeller/notebooks/models/`，再用 `get-models.sh` 复制到 categorizer。
+6. 用评估结果确定查表阈值和 ONNX 置信度阈值。
+
+**验收标准**（时间切分）
+
+- 转账识别准确率 ≥ 95%；转账被误分为消费类别的笔数为 0；被规则误判为转账的笔数为 0。
+- 历史层准确率 ≥ 90%；总体准确率（待确认计为错误）高于阶段 1b 基线。
+- 单元测试覆盖：商户键、账户规则（校验、多重命中）、按账户查表与阈值、转账兜底、未知账户、文件缺失降级。
+- 你本人用 `refresh-history` 刷新一次历史。
+
+### 阶段 2b：多账户批处理与转账配对
+
+前提：你导出全部 11 个账户同一时间段（1 年）的流水和 MoneyWiz 账本，放入 `data/raw/`；`accounts.json` 填好 `bank`、`accountNumber`。
+
+1. 文件 → 账户识别（设计决定 15），识别不了的文件报错不处理。
+2. 转账配对与输出规则（设计决定 16），作为流水线在分类之后的一步。
+3. 评估脚本增加转账配对报告：配对数、只有一边的转出 / 转入数、“如按两边输出会重复”的笔数。
+
+**验收标准**（用 1 年全账户数据，以 MoneyWiz 账本为标准答案）
+
+- 账本中两个上传账户之间的转账，配对正确率 ≥ 95%，错误配对为 0。
+- 输出中每笔内部转账只出现一次；不存在“两边都输出”的情况。
+- 单元测试覆盖：日期相差 0–3 天的配对、同日多笔相同金额、多个候选、转入配不上（对方上传 / 非上传）、文件识别失败。
+- 你本人用一个月的全账户流水跑一次，检查转账部分。
+
+### 阶段 3：CSV 输出与切换 `/upload`
+
+1. `/upload` 切换到分层流水线，接收多个文件、返回一个 CSV。
+2. MoneyWiz CSV：`Account` 为 MoneyWiz 账户名；日期 `YYYY-MM-DD`；转账只输出转出一边，填 `Transfers`、`Category` 留空；待确认留空 `Category`、按设计决定 11 填 `Description`；去掉 `Probability` 列。
+3. 上传文件改为内存存储（或 `try/finally` 保证删除），不再写入 `uploads/`。
+4. 处理汇总响应头 `X-Categorize-Summary`（设计决定 14）。
+
+**验收标准**
+
+- CSV 生成的单元测试覆盖三种行：普通、转账、待确认；以及多账户合并。
+- 处理汇总的单元测试覆盖：各来源计数、缺失 `history.json`、未知账户、文件识别失败、日期都 ≤ 12 号的警告。
+- 你用一个月全账户的 CSV 实际导入 MoneyWiz 一次：类别、转账（无重复、余额正确）、未分类都显示正确，待确认交易的 `Description` 可见且能搜索到 `[Review]`。
+
+### 阶段 4：本地 LLM 分类器
+
+1. `Classifier` 接口，`OllamaClassifier` 实现（JSON schema、输出规范化与校验、按商户键去重、单次超时与总截止时间）。
+2. 降级链：Ollama → ONNX → 待确认。
+3. 在商户分组测试集上比较 ONNX 与 Ollama，并跑一次时间切分看端到端结果。
+
+**验收标准**
+
+- 决策规则：在商户分组测试集上，Ollama 准确率（不含待确认）比 ONNX 高至少 10 个百分点，且待确认比例 ≤ 20%，则采用 Ollama 作为主分类器；否则记录数字，与你讨论下一步。结论（含是否保留 ONNX 及训练流程）写入本文件。
+- 评估报告包含平均耗时和总耗时；一个月的流水在总截止时间内完成。
+- 关掉 Ollama 后服务仍能生成 CSV（降级到 ONNX），处理汇总中出现降级警告。
+- 单元测试用模拟的 HTTP 响应覆盖：合法输出、非法类别、格式错误、超时、总截止时间、去重。
+- 你用真实的一个月流水跑一次，看结果。
+
+### 阶段 5：本地部署
+
+1. categorizer 的 Docker 配置：只读挂载 `config/` 和 `data/history.json`（服务不需要原始流水）；端口只绑定 `127.0.0.1`；通过 `host.docker.internal` 访问宿主机的 Ollama。
+2. 优雅退出（SIGTERM）、日志输出到 stdout、日志脱敏。
+
+**验收标准**：重新构建镜像，本地容器能启动、打印配置加载状态，并完成一次分类；从局域网其他设备无法访问端口。
+
+### 阶段 6：Discord 入口
+
+细节待看过 Discord bot / 简报 agent 的代码后补充。方向：Discord 收到流水 → 调用本地 categorizer → 逐条询问待确认交易 → 生成最终 CSV。
+
+## Backlog
+
+- 待确认交易的确认结果写回 `history.json`，下次直接命中。
+- 流水文件不经过聊天平台：本地文件夹或内网小网页上传，聊天只做通知。
+- Slack bot 和 GCP 部署下线（Discord 稳定后）。
+- 合并多家银行数据训练一个模型。
+- 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm、依赖版本精确锁定。
+
+## 待你决定 / 确认
+
+1. ~~ANZ 和 Kiwibank 导出的原始文件名或内容里有没有账号？~~ 已解决（2026-11-12）：ANZ 在文件名，Kiwibank 在文件名和内容，见设计决定 15。
+2. ~~MoneyWiz 能否一次导出所有账户？~~ 已解决（2026-11-12）：能。一份导出含所有账户，`Account` 列区分；开头 `sep=,`，随后是每个账户一行的汇总行（`Name`、`Current balance`），再是交易行；转账两边各有一行（`Transfers` 互指、同日期、金额相反）。
+3. ~~待确认交易的表示方式（设计决定 11）是否合适？~~ 已解决（2026-11-14）：建议写入 `Description`，不新增未知列。
+4. ~~测试集比例 25%、历史查表阈值初值 0.8、Ollama 超时 30 秒 / 总截止 3 分钟、阶段 4 的决策规则、转账配对日期窗口 3 天是否可以？（阈值都会由评估再调整）~~ 已确认（2026-11-14）：按默认值，之后由评估调整。
+5. ~~工具链沿用仓库现状、迁移放入 Backlog（见“工具链”），是否同意？~~ 已确认（2026-11-14）：同意。
+6. 哪些账户是公司的、哪些是个人的？你判断“公司开销还是个人消费”有没有大致规则（按商户类型、金额等）？有的话阶段 2a 由我起草各账户的初版 `notes` 给你修改；没有的话主要靠历史和待确认。
