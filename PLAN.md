@@ -237,9 +237,11 @@ flowchart LR
 
 ### 阶段 0：共享包 `js-bank-statement-core`
 
-1. 建立 `config/`、`data/` 目录与 gitignore；经你同意后，把 `labeller/files/` 和 `transaction-modeller/notebooks/data/` 中的文件按设计决定 2 的命名移到 `data/raw/<账户目录>/`（例如 `ASB-raw-1-y.csv` → `asb-functor-limited/statement-2025-10_2026-10.csv`，`ASB-mw-1-y.csv` / `ANZ-mw-1-y.csv` 只是单账户的旧导出，用于阶段 0 基线；之后由你导出一份所有账户的 1 年 `moneywiz.csv` 替代）。
+1. 建立 `config/`、`data/` 目录与 gitignore；经你同意后，把 `labeller/files/` 和 `transaction-modeller/notebooks/data/` 中的文件按设计决定 2 的命名移到 `data/raw/<账户目录>/`（例如 `ASB-raw-1-y.csv` → `asb-functor-limited/statement-2025-10_2026-10.csv`，`ASB-mw-1-y.csv` / `ANZ-mw-1-y.csv` 只是单账户的旧导出，用于阶段 0 基线，放在 `data/legacy-moneywiz/<账户目录>.csv`（不放 `raw/`，以免破坏 `raw/` 的目录约定）；之后由你导出一份所有账户的 1 年 `moneywiz.csv` 替代）。
 2. **保存基线**（改任何代码之前）：用当前代码生成 ASB、ANZ（以及 Kiwibank，如有数据）的 labeller 输出，和 categorizer 返回的 MoneyWiz CSV，存入 `data/baseline/`。
 3. 列出 labeller 与 categorizer 两份解析实现的所有差异（字段映射、日期、引号处理），由你确认以哪边为准。
+   - 结论（2026-11-15）：真实数据上 Payee、Amount、Tran Type 三家都一致；差异只有 ASB 日期格式（categorizer 输出 `M/D/YY`）和 ANZ 6 行 Memo 的多余空格（labeller 不去空格）。去掉首尾空格后，ASB 另有 3 行变化（两边原来都不去空格，对比时没有发现）：2 行 Memo、1 行 Payee；categorizer 推断时本来就对 Payee / Memo 去空格，分类结果不变。统一为：`Date` 一律 `YYYY/MM/DD`；所有字段去掉首尾空格；core 自己实现 RFC 4180 CSV 解析（引号、引号内逗号、`""` 转义、`\r\n`、BOM），所有字段按文本读取，不用 xlsx；Payee / Memo 提取规则不变。labeller 读 MoneyWiz 账本、categorizer 生成 CSV 暂时仍用 xlsx（阶段 1a / 3 再换）。
+   - 现有 CSV 输出并没有 `sep=,` 行（`CSV_HEADER_ROW` 未使用），阶段 0 只更正 `CLAUDE.md`，阶段 3 重写输出时处理。
 4. 新建 `AGENTS.md`，写入“包结构”“代码约定”“工具链”“部署与过渡”的内容。
 5. 新建 `packages/js-bank-statement-core`（TypeScript、CommonJS、jest，与现有包一致）：`Transaction` 类型（含可选的 `counterpartyAccount`，Kiwibank 解析器填写）、共用的 CSV 行解析函数（处理引号，三家银行都用它，替换 ANZ 现在的 `split(',')`）、三家银行的解析器（按第 3 步的结论统一）及测试。解析器接收字符串，读文件由调用方负责。
 6. categorizer 改用 core 的解析器，删除自己的副本；收到非 CSV 文件时返回清楚的错误信息。
