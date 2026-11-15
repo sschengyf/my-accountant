@@ -10,7 +10,7 @@ This service is to categorize the bank statement transactions by trained model.
 | ANZ      | CSV             | `DD/MM/YYYY` |
 | Kiwibank | CSV             | `YYYY-MM-DD` |
 
-Pass the bank via the `bank` query parameter when calling `POST /upload` (e.g. `?bank=kiwibank`). Each bank requires its own trained ONNX model in `models/` (e.g. `kiwibank_transaction_classifier.onnx`).
+Pass the bank and the MoneyWiz account via query parameters when calling `POST /upload` (e.g. `?bank=kiwibank&account=Kiwibank%20free-up`). Statements are parsed by `js-bank-statement-core`; a non-CSV file (e.g. xlsx) or a file missing the bank's columns returns `400` with an error message. Each bank requires its own trained ONNX model in `models/` (e.g. `kiwibank_transaction_classifier.onnx`).
 
 ## Update model
 

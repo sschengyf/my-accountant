@@ -20,13 +20,26 @@ yarn workspace js-slack-bot dev
 
 ### Build TypeScript packages
 ```sh
+# All packages in dependency order (core first)
+yarn lerna run build
+
+# Or one at a time; js-bank-statement-core must be built before the labeller or categorizer run outside jest
+yarn workspace js-bank-statement-core build
 yarn workspace js-bank-statement-categorizer build
 yarn workspace js-slack-bot build
 ```
 
+### Test, typecheck, format
+```sh
+yarn workspace <package> test
+(cd packages/<package> && npx tsc --noEmit -p .)
+npx prettier --check "packages/js-bank-statement-*/src/**/*.ts"
+```
+
 ### Run labeller CLI
 ```sh
-yarn workspace js-bank-statement-labeller label-bank-statement ASB <statement.csv> <ledger.csv> -o <output.xlsx>
+# Relative paths resolve against DATA_DIR (default <repo>/data); output defaults to labelled/<account dir>.csv
+yarn workspace js-bank-statement-labeller label-bank-statement ASB raw/asb-functor-limited/statement-2025-10_2026-10.csv legacy-moneywiz/asb-functor-limited.csv
 ```
 
 ### Build Docker images
@@ -49,25 +62,31 @@ docker run -p 8989:8888 --rm -v $(pwd)/notebooks:/home/jovyan/work transaction-m
 
 ## Architecture
 
-This is a Lerna monorepo with Yarn workspaces. Lerna only manages the `packages/js-*` packages (not `transaction-modeller`). Node modules are hoisted to the root.
+This is a Lerna monorepo with Yarn workspaces. Lerna only manages the `packages/js-*` packages (not `transaction-modeller`). Node modules are hoisted to the root. Rules and conventions are in `AGENTS.md`; the current plan is in `PLAN.md`.
+
+Runtime data lives in `data/` (gitignored; statements in `data/raw/<bank>-<account>/`), user config in `config/`, files exchanged with the user in `agent-context/`.
 
 ### Pipeline overview
 
 ```
-ASB bank statement (Excel)
+Bank statement CSV (ASB / ANZ / Kiwibank)
   → [optional] js-bank-statement-labeller  — copies categories from existing ledger by date+amount match
   → js-bank-statement-categorizer          — ML inference → Money Wiz CSV
   → js-slack-bot                           — Slack UI: receives upload, calls categorizer, posts CSV back
 ```
 
+### js-bank-statement-core
+
+Shared, I/O-free code used by the labeller and the categorizer: the `Transaction` type and one CSV statement parser per bank (`STATEMENT_PARSERS`, `isBank`). Parsers take CSV text and return `{ ok: true, transactions } | { ok: false, error }`. CSV is read with core's own RFC 4180 parser (every field as text, trimmed); dates are normalised to `YYYY/MM/DD`. Statements are CSV only; xlsx is rejected.
+
 ### js-bank-statement-categorizer
 
 Express API on port 3001. Key design points:
 
-- `POST /upload` accepts a multipart Excel file (ASB format), skips rows until after the "Ledger Balance" header row, then calls `categorizeStatementData` → `generateMoneyWizCSV` → returns CSV.
+- `POST /upload?bank=<asb|anz|kiwibank>&account=<MoneyWiz account>` accepts a multipart CSV statement, parses it with core, then calls `categorizeStatementData` → `generateMoneyWizCSV` → returns CSV. A non-CSV file or missing columns return 400 with the parser's error.
 - `categorizer.ts`: Loads the ONNX model and category mappings at module init time (top-level async IIFE). The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is initialized as a module-level promise and `await`ed inside the export function — this avoids re-initializing on every request.
-- `money-wiz-file-generator.ts`: Maps ASB fields to Money Wiz CSV columns. Hardcodes `Account: 'ASB Functor Limited'`, `Currency: 'NZD'`, `Time: '9:00 AM'`. Prepends `sep=,` as the first row for Excel compatibility.
-- Trained models live in `packages/js-bank-statement-categorizer/models/` (`transaction_classifier.onnx` + `transaction_categories.json`). These are checked in and referenced relative to `__dirname`.
+- `money-wiz-file-generator.ts`: Maps ASB fields to Money Wiz CSV columns. `Account` comes from the `account` query parameter; hardcodes `Currency: 'NZD'`, `Time: '9:00 AM'`. Dates are written as `M/D/YY`. A `sep=,` row is defined (`CSV_HEADER_ROW`) but not written.
+- Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`). These are checked in and referenced relative to `__dirname`.
 
 ### js-slack-bot
 
@@ -87,7 +106,7 @@ DEPLOYMENT_ENV   # "local" or "gcp"
 
 ### js-bank-statement-labeller
 
-CLI only (no server). Reads ASB bank statement Excel (skipping first 6 rows) and a ledger Excel, matches rows by `Date` + `Amount`, copies the `Category` column into the bank statement rows, writes a new Excel file.
+CLI only (no server). Parses a bank statement CSV with core, reads a MoneyWiz ledger export (still via `xlsx`), matches rows by `Date` + `Amount`, copies the `Category` column into the statement rows and writes a CSV.
 
 ### transaction-modeller
 

@@ -5,15 +5,7 @@ import * as path from 'path';
 import cors from 'cors';
 import { categorizeStatementData } from './categorizer';
 import { generateMoneyWizCSV } from './money-wiz-file-generator';
-import { parseAsb } from './parsers/asb-parser';
-import { parseAnz } from './parsers/anz-parser';
-import { parseKiwibank } from './parsers/kiwibank-parser';
-
-const BANK_PARSERS: Record<string, (filePath: string) => any[]> = {
-  asb: parseAsb,
-  anz: parseAnz,
-  kiwibank: parseKiwibank,
-};
+import { isBank, STATEMENT_PARSERS } from 'js-bank-statement-core';
 
 const app = express();
 const upload = multer({ dest: 'uploads/' });
@@ -29,21 +21,25 @@ app.post('/upload', upload.single('file'), (async (req: Request, res: Response) 
       return;
     }
 
+    const filePath = path.join('uploads', req.file.filename);
+    const text = fs.readFileSync(filePath, 'utf-8');
+    fs.unlinkSync(filePath);
+
     const bank = ((req.query.bank as string) || 'asb').toLowerCase();
     const account = (req.query.account as string) ?? '';
 
-    const parser = BANK_PARSERS[bank];
-    if (!parser) {
+    if (!isBank(bank)) {
       res.status(400).json({ error: `Unsupported bank: ${bank}` });
       return;
     }
 
-    const filePath = path.join('uploads', req.file.filename);
-    const data = parser(filePath);
+    const parsed = STATEMENT_PARSERS[bank](text);
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
 
-    fs.unlinkSync(filePath);
-
-    const categorizedData = await categorizeStatementData(data, bank);
+    const categorizedData = await categorizeStatementData(parsed.transactions, bank);
     const csv = generateMoneyWizCSV(categorizedData, account);
 
     res.setHeader('Content-Type', 'text/csv');

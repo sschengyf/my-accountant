@@ -1,6 +1,7 @@
 import * as xlsx from 'xlsx';
 import * as path from 'path';
 import * as fs from 'fs';
+import { StatementParser } from 'js-bank-statement-core';
 
 export type UnifiedRow = {
   Date: string;
@@ -16,6 +17,13 @@ export function createOutputDir(outputPath: string): void {
   if (!fs.existsSync(outputDir)) {
     fs.mkdirSync(outputDir, { recursive: true });
   }
+}
+
+// Write to a temp file in the same directory, then rename, so readers never see a partial file.
+export function writeFileAtomic(filePath: string, content: string): void {
+  const tempPath = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tempPath, content);
+  fs.renameSync(tempPath, filePath);
 }
 
 // Convert ledger date M/DD/YY or M/D/YY (as parsed by xlsx from Money Wiz CSV) to YYYY/MM/DD
@@ -39,43 +47,50 @@ export function labelBankStatement({
   bankStatementPath: string;
   ledgerPath: string;
   outputPath: string;
-  parseStatement: (sheet: xlsx.WorkSheet) => UnifiedRow[];
-}) {
-  const bankStatement: xlsx.WorkBook = xlsx.readFile(bankStatementPath);
+  parseStatement: StatementParser;
+}): { ok: true } | { ok: false; error: string } {
+  const parsed = parseStatement(fs.readFileSync(bankStatementPath, 'utf-8'));
+  if (!parsed.ok) {
+    return { ok: false, error: `${bankStatementPath}: ${parsed.error}` };
+  }
+
   const ledger: xlsx.WorkBook = xlsx.readFile(ledgerPath);
-
-  const bankStatementSheet = bankStatement.Sheets[bankStatement.SheetNames[0]];
   const ledgerSheet = ledger.Sheets[ledger.SheetNames[0]];
-
-  const rows = parseStatement(bankStatementSheet);
-
   const ledgerData: Record<string, any>[] = xlsx.utils.sheet_to_json(ledgerSheet, { raw: false });
 
   const columnToCopy = 'Category';
   const bankTransfers = 'Transfers';
 
-  if (![bankTransfers, columnToCopy].find((col) => ledgerData[1]?.hasOwnProperty(col))) {
-    console.error(
-      `Neither column "${columnToCopy}" nor "${bankTransfers}" was found in ledger sheet.`,
-    );
-    process.exit(1);
+  // Empty cells are left out of each row object, so look for the column in any row.
+  if (!ledgerData.some((row) => bankTransfers in row || columnToCopy in row)) {
+    return {
+      ok: false,
+      error: `Neither column "${columnToCopy}" nor "${bankTransfers}" was found in ledger sheet.`,
+    };
   }
 
-  for (const row of rows) {
+  const rows: UnifiedRow[] = parsed.transactions.map((tx) => {
     const matchingRow = ledgerData.find(
       (ledgerRow) =>
         ledgerRow['Date'] &&
-        normalizeLedgerDate(ledgerRow['Date']) === row.Date &&
-        ledgerRow['Amount'].replace(/,/g, '') === row.Amount.replace(/,/g, ''),
+        normalizeLedgerDate(ledgerRow['Date']) === tx.Date &&
+        String(ledgerRow['Amount'] ?? '').replace(/,/g, '') === tx.Amount.replace(/,/g, ''),
     );
-    row.Category = matchingRow ? matchingRow[columnToCopy] : '';
-  }
+    return {
+      Date: tx.Date,
+      Amount: tx.Amount,
+      Payee: tx.Payee,
+      Memo: tx.Memo,
+      'Tran Type': tx['Tran Type'],
+      Category: matchingRow ? matchingRow[columnToCopy] : '',
+    };
+  });
 
-  const newSheet = xlsx.utils.json_to_sheet(rows);
-  bankStatement.Sheets[bankStatement.SheetNames[0]] = newSheet;
+  const csv = xlsx.utils.sheet_to_csv(xlsx.utils.json_to_sheet(rows));
 
   createOutputDir(outputPath);
-  xlsx.writeFile(bankStatement, outputPath);
+  writeFileAtomic(outputPath, `\uFEFF${csv}`);
 
   console.log(`Labelled file saved to ${outputPath}`);
+  return { ok: true };
 }

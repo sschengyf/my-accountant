@@ -16,12 +16,15 @@ flowchart LR
 
 ## Supported banks
 
+Statements are imported as CSV only.
+
 - ASB
 - ANZ
 - Kiwibank
 
 ## Components
 
+- [`js-bank-statement-core`](packages/js-bank-statement-core/README.md) 🧩 — shared bank statement CSV parsers used by the labeller and the categorizer
 - [`js-bank-statement-labeller`](packages/js-bank-statement-labeller/README.md) 🏷️ — labels transactions by matching against an existing ledger
 - [`js-bank-statement-categorizer`](packages/js-bank-statement-categorizer/README.md) 🔮 — Express API that runs ML inference and returns a Money Wiz CSV
 - [`js-slack-bot`](packages/js-slack-bot/README.md) 🤖 — Slack bot that drives the pipeline end-to-end

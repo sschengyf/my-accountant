@@ -6,8 +6,10 @@ A processor to label the bank statement based on my existing ledger.
 
 ```bash
 yarn install
-yarn label-bank-statement <BANK_NAME> <STATEMENT_FILE> <LEDGER_FILE> -o <OUTPUT_FILE>
+yarn workspace js-bank-statement-labeller label-bank-statement <BANK_NAME> <STATEMENT_FILE> <LEDGER_FILE> [-o <OUTPUT_FILE>]
 ```
+
+Relative paths are resolved against the data directory: `DATA_DIR` if set, otherwise `<repo>/data`. Absolute paths are used as given. When the statement is in `raw/<bank>-<account>/`, the output defaults to `labelled/<bank>-<account>.csv`; otherwise pass `-o`. The output is written atomically. `label-bank-statement` rebuilds `js-bank-statement-core` first.
 
 ## Supported banks
 
@@ -15,12 +17,14 @@ yarn label-bank-statement <BANK_NAME> <STATEMENT_FILE> <LEDGER_FILE> -o <OUTPUT_
 - `ANZ`
 - `KIWIBANK`
 
+Statements must be CSV; they are parsed by `js-bank-statement-core`.
+
 ## Example
 
 ```bash
-yarn label-bank-statement ASB statement.csv ledger.csv -o asb-statement-labelled.csv
-yarn label-bank-statement ANZ statement.csv ledger.csv -o anz-statement-labelled.csv
-yarn label-bank-statement KIWIBANK statement.csv ledger.csv -o kiwibank-statement-labelled.csv
+yarn workspace js-bank-statement-labeller label-bank-statement ASB \
+  raw/asb-functor-limited/statement-2025-10_2026-10.csv \
+  legacy-moneywiz/asb-functor-limited.csv
 ```
 
 ## File format

@@ -8,15 +8,20 @@
   "private": true,
   "dependencies": {
     "commander": "^13.1.0",
+    "js-bank-statement-core": "1.0.0",
     "xlsx": "^0.18.5"
   },
   "scripts": {
+    "prelabel-bank-statement": "yarn workspace js-bank-statement-core build",
     "label-bank-statement": "ts-node ./src/index.ts",
     "test": "jest"
   },
   "jest": {
     "preset": "ts-jest",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "moduleNameMapper": {
+      "^js-bank-statement-core$": "<rootDir>/../js-bank-statement-core/src"
+    }
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

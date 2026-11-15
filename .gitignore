@@ -5,3 +5,11 @@ node_modules
 .env
 dist
 cmd
+agent-context/*
+!agent-context/.gitkeep
+data/*
+!data/.gitkeep
+config/*
+!config/*.example.json
+!config/.gitkeep
+uploads/

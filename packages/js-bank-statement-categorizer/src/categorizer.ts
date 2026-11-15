@@ -2,7 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as ort from 'onnxruntime-node';
 import { pipeline, env } from '@xenova/transformers';
-import { Transaction, TransactionCategorized } from './types';
+import { Transaction } from 'js-bank-statement-core';
+import { TransactionCategorized } from './types';
 
 if (process.env.TRANSFORMERS_CACHE) {
   env.cacheDir = process.env.TRANSFORMERS_CACHE;

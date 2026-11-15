@@ -55,11 +55,9 @@ export function formatDate(dateStr: string): string {
 export function generateMoneyWizCSV(data: TransactionCategorized[], account: string): string {
   const csvData = data.map((asbTranRow) => {
     const csvRow = { ...DEFAULT_CSV_ROW, Account: account };
-    Object.entries(MONEY_WIZ_CSV_AND_ASB_TRAN_MAPPING).forEach(
-      ([csvKey, asbKey]) => {
-        csvRow[csvKey] = asbTranRow[asbKey];
-      }
-    );
+    Object.entries(MONEY_WIZ_CSV_AND_ASB_TRAN_MAPPING).forEach(([csvKey, asbKey]) => {
+      csvRow[csvKey] = asbTranRow[asbKey];
+    });
     csvRow['Date'] = formatDate(csvRow['Date']);
     return csvRow;
   });
