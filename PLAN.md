@@ -31,6 +31,7 @@
 - 账号位置（2026-11-12 检查 ANZ、Kiwibank 样本）：ASB 在文件头；ANZ 只在文件名开头（`<账号>_Transactions_<起>_<止>.csv`），内容里没有；Kiwibank 文件名开头（`<账号>_<起>_<止>.csv`）和每行的 `Account number` 列都有，另有 `Other Party Account Number`（样本 46 行中 45 行有值）。两份样本的表头都与现有解析器一致；ANZ 样本没有带引号的字段。
   
   两边结果不一致会导致训练数据与线上推断的商户键对不上，且不会报错。
+- 利息：银行每月结算利息，流水里有利息行，但你过去没有逐笔记录，而是在 MoneyWiz 里不定期手动调整余额。决定（2026-11-16）：以后利息随流水导入，类别为 `Interest`，不再手动调整余额（否则会重复计算）。不需要专门的规则：前几次作为待确认由你分类，刷新历史后由查表命中。过去的利息行在账本中没有对应记录，labeller 中算作未匹配，不进入训练数据；过去的手动调整在流水中也没有对应，同样被忽略。
 - 金融数据散落在 `packages/js-bank-statement-labeller/files/` 和 `packages/transaction-modeller/notebooks/data/` 等多处。
 - 账户（MoneyWiz 名称）：
   | 银行 | 账户（每月上传流水） |
@@ -39,7 +40,7 @@
   | ANZ | ANZ go、ANZ budget、ANZ regular income |
   | Kiwibank | Kiwibank free-up、Kiwibank saving、Kiwibank reserver、Kiwibank Offset |
 
-  投资平台 Investnow、Investnow - Functor、Interactive Broker - Functor Limited 只作为转账对象，不上传流水。同一银行内、不同银行之间都有互相转账。
+  投资平台 Investnow、Investnow - Functor、Interactive Broker - Functor Limited，以及不常用的自有账户 Jing KiwiSaver、KiwiSaver、Westpac everyday（2025-01 以来各只有 1~3 笔转账），只作为转账对象，不上传流水。同一银行内、不同银行之间都有互相转账。
 - 账户有对公也有对私。例如 `ASB Functor Limited` 是公司账户，但也有个人消费（一年里 `Dining/Eating Out` 277 笔、`Groceries` 181 笔，`Company cost` 176 笔）。同一商户在不同账户里的类别可能不同，而“是否公司开销”只看商户名判断不出来。
 - 目前每个账户单独生成一个 CSV 导入 MoneyWiz，转账在导入后手动修改。
 - MoneyWiz 导入测试（2026-11-12 ~ 11-16，虚构数据，临时账户）的全部结论记在 `AGENTS.md` 的“MoneyWiz CSV import”。本计划依赖其中这几条：
@@ -271,11 +272,11 @@ flowchart LR
    - 第二轮：对剩下的行在 ±3 天内找同金额的账本记录，取日期最近的；有多条候选且类别不同时留空，计为“有歧义”。
    - 输出新增 `Transfers` 列，保留转账行；类别只做格式规范化。
    - 运行结束打印汇总：精确匹配、误差匹配、有歧义、未匹配、转账各多少行。
-4. 生成 `config/categories.example.json`（虚构示例）和你的初版 `config/categories.json`（从数据生成，含建议的别名，由你修改）。
+4. 生成 `config/categories.example.json`（虚构示例）和你的初版 `config/categories.json`（从数据生成，含建议的别名和新增的 `Interest`，由你修改）。
 
 **验收标准**
 
-- 对现有 1 年数据：精确匹配行数与背景一致（ASB 1118、ANZ 348，一对一匹配造成的差异逐条说明）；误差匹配约找回 ANZ 39 行、ASB 3 行；ANZ 未匹配行 < 5（不含转账）。
+- 对现有 2025-10 ~ 2026-10 的流水：精确匹配行数与背景一致（ASB 1118、ANZ 348，一对一匹配以及改用全账户 `moneywiz.csv` 造成的差异逐条说明）；误差匹配约找回 ANZ 39 行、ASB 3 行；ANZ 未匹配行 < 5（不含转账和利息行，利息行在汇总中单独列出）。
 - 单元测试覆盖：两轮匹配（含歧义、一对一）、重叠文件按天合并（含同一天多笔相同交易、最晚日期相同）、类别规范化、概率修复。
 - 你本人运行一次 labeller 并查看汇总，审阅初版 `categories.json`。
 

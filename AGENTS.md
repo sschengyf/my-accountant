@@ -55,6 +55,7 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
   - One file holds all accounts, with an `Account` column.
   - It starts with `sep=,`, then one summary row per account (`Name`, `Current balance`), then the transactions.
   - Each transfer appears once per side: `Transfers` columns pointing at each other, the same date, opposite amounts.
+  - An empty `Description` is exported as the title MoneyWiz displays: the category with `:` as separator (`Food & Dining:Groceries`) or `Transfer to <account>`. Do not treat an exported `Description` as user-written; read categories from `Category` and `Transfers`.
 
 ## Config and data
 
