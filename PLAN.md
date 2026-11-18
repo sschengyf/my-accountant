@@ -296,7 +296,9 @@ flowchart LR
 
 ### 阶段 1b：评估基线
 
-1. 训练脚本：把 notebook 的训练步骤整理成非交互的 `train.py <labelled.csv> <out-dir>`（notebook 保留），在 transaction-modeller 的 Docker 镜像中运行，挂载 `data/`。
+状态：已完成（2026-11-18，commit `fcfa674`）。
+
+1. 训练脚本：把 notebook 的训练步骤整理成非交互的 `train.py <bank> <labelled.csv> <out-dir>`（notebook 保留），在 transaction-modeller 的 Docker 镜像中运行，挂载 `data/`。
 2. 切分脚本：`data/labelled/` → `data/eval/` 下时间切分和商户分组切分两套 `train.csv` / `test.csv`。
 3. 评估脚本 `eval`：按设计决定 12 输出两套报告。
 4. `eval-all` 一条命令完成切分 → 训练 → 评估。
