@@ -18,6 +18,7 @@ flowchart LR
   - `src/parsers/`: bank statement CSV text → `Transaction[]`, one parser per bank.
   - `src/categories/`: category formatting and alias normalisation, `categories.json` validation.
   - `src/payee/`: the merchant key.
+  - `src/labelled/`: the labelled CSV format, written by the labeller and read by evaluation (and by `train.py`, which reads the `Category`, `Payee`, `Memo` and `Tran Type` columns).
 - Anything that turns a bank statement into transactions, or normalises a category or payee, lives in core and nowhere else. Do not add a second implementation in a consuming package.
 - The Slack bot talks to the categorizer over HTTP and does not depend on core.
 - Core is consumed through its package entry (`js-bank-statement-core`), compiled to `dist/`. Jest in consuming packages maps the import to core's `src/`, so tests need no build. Everything else reads `dist/`: `label-bank-statement` and the categorizer's `dev` (nodemon also watches core's `src/`) rebuild core first; before `tsc --noEmit` in a consuming package, build core (`yarn workspace js-bank-statement-core build`, or `lerna run build` for everything in dependency order).
@@ -81,6 +82,8 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 
 - Yarn workspaces + Lerna, TypeScript (CommonJS, `tsconfig.base.json`), jest with ts-jest, prettier (`.prettierrc`). No ESLint yet: module boundaries are kept by the `index.ts` rule and code review. Migrating to pnpm / ESM / ESLint is in the `PLAN.md` backlog.
 - Every change passes, for each touched package: `jest`, `tsc --noEmit`, and `prettier --check`.
+- A package with shared fixtures in `test/` typechecks with `tsconfig.json` (`src` and `test`, no emit) and builds with `tsconfig.build.json` (`src` without tests). The categorizer does this.
+- Evaluation (`eval-all` in the categorizer) is the yardstick for accuracy changes: rerun it and compare `data/eval/report.json` with the baseline in `PLAN.md`.
 
 ## Deployment and transition
 

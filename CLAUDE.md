@@ -32,7 +32,7 @@ yarn workspace js-slack-bot build
 ### Test, typecheck, format
 ```sh
 yarn workspace <package> test
-(cd packages/<package> && npx tsc --noEmit -p .)
+(cd packages/<package> && npx tsc --noEmit -p .)   # the categorizer builds with tsconfig.build.json
 npx prettier --check "packages/js-bank-statement-*/src/**/*.ts"
 ```
 
@@ -43,6 +43,12 @@ yarn workspace js-bank-statement-labeller label-bank-statement [account-dir...]
 
 # First config/categories.json from raw/moneywiz.csv (never overwrites)
 yarn workspace js-bank-statement-labeller suggest-categories
+```
+
+### Evaluate the categorizer
+```sh
+# Split data/labelled into data/eval, train ONNX per bank in the transaction-modeller image, report (data/eval/report.json)
+yarn workspace js-bank-statement-categorizer eval-all
 ```
 
 ### Build Docker images
@@ -80,15 +86,16 @@ Bank statement CSV (ASB / ANZ / Kiwibank)
 
 ### js-bank-statement-core
 
-Shared, I/O-free code used by the labeller and the categorizer: the `Transaction` type with amount (`amountToCents`) and date (`daysBetween`) helpers, CSV reading and writing (`parseCsv`, `readRecords`, `formatCsv`), one CSV statement parser per bank (`STATEMENT_PARSERS`, `isBank`), category normalisation and `categories.json` validation (`formatCategory`, `normalizeCategory`, `parseCategoriesConfig`) and the merchant key (`payeeKey`). Parsers take CSV text and return `{ ok: true, transactions } | { ok: false, error }`. CSV is read with core's own RFC 4180 parser (every field as text, trimmed); dates are normalised to `YYYY/MM/DD`. Statements are CSV only; xlsx is rejected.
+Shared, I/O-free code used by the labeller and the categorizer: the `Transaction` type with amount (`amountToCents`) and date (`daysBetween`) helpers, CSV reading and writing (`parseCsv`, `readRecords`, `formatCsv`), one CSV statement parser per bank (`STATEMENT_PARSERS`, `isBank`), category normalisation and `categories.json` validation (`formatCategory`, `normalizeCategory`, `parseCategoriesConfig`), the merchant key (`payeeKey`) and the labelled CSV format (`LABELLED_COLUMNS`, `formatLabelled`, `parseLabelled`). Parsers take CSV text and return `{ ok: true, transactions } | { ok: false, error }`. CSV is read with core's own RFC 4180 parser (every field as text, trimmed); dates are normalised to `YYYY/MM/DD`. Statements are CSV only; xlsx is rejected.
 
 ### js-bank-statement-categorizer
 
 Express API on port 3001. Key design points:
 
 - `POST /upload?bank=<asb|anz|kiwibank>&account=<MoneyWiz account>` accepts a multipart CSV statement, parses it with core, then calls `categorizeStatementData` → `generateMoneyWizCSV` → returns CSV. A non-CSV file or missing columns return 400 with the parser's error.
-- `categorizer.ts`: Loads the ONNX model and category mappings at module init time (top-level async IIFE). The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is initialized as a module-level promise and `await`ed inside the export function — this avoids re-initializing on every request.
+- `categorizer.ts`: `classifyWithOnnx(transactions, modelPath)` loads an ONNX session per model path on first use and caches it (a failed load is not cached); `/upload` uses `models/<bank>_transaction_classifier.onnx`. The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is a module-level promise `await`ed inside the function, so it is initialised once.
 - `money-wiz-file-generator.ts`: Maps ASB fields to Money Wiz CSV columns. `Account` comes from the `account` query parameter; hardcodes `Currency: 'NZD'`, `Time: '9:00 AM'`. Dates are written as `M/D/YY`. A `sep=,` row is defined (`CSV_HEADER_ROW`) but not written.
+- `src/eval/`: the evaluation CLI (`eval-all`): time and merchant splits of the labelled data, training through `transaction-modeller/train.py` in Docker, metrics per account.
 - Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`). These are checked in and referenced relative to `__dirname`.
 
 ### js-slack-bot
@@ -113,7 +120,7 @@ CLI only (no server). For each account directory `data/raw/<bank>-<account>/`: p
 
 ### transaction-modeller
 
-Python Jupyter environment (Docker only). Trains a scikit-learn classifier on labeled transaction data using `sentence-transformers` embeddings, exports to ONNX via `skl2onnx`. The exported model and category JSON are then copied to `js-bank-statement-categorizer/models/` to update production inference.
+Python Jupyter environment (Docker only). `train.py` is the non-interactive training step used by evaluation. Trains a scikit-learn classifier on labeled transaction data using `sentence-transformers` embeddings, exports to ONNX via `skl2onnx`. The exported model and category JSON are then copied to `js-bank-statement-categorizer/models/` to update production inference.
 
 - Main notebook: `notebooks/ml-train-models.ipynb`. Set `bank = 'asb'` or `bank = 'anz'` in the config cell, then run all cells. Outputs `models/{bank}_transaction_classifier.onnx` + `models/{bank}_transaction_categories.json`.
 

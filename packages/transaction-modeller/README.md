@@ -18,6 +18,15 @@ Trains a per-bank ML classifier on labelled transaction data and exports it to O
    cp notebooks/models/<bank>_transaction_categories.json ../js-bank-statement-categorizer/models/
    ```
 
+## Training script
+
+`train.py <bank> <labelled.csv> <out-dir>` runs the notebook's training steps without prompts, on every row with a category, and writes `<bank>_transaction_classifier.onnx` and `<bank>_transaction_categories.json` (the class list) to `<out-dir>`. The categorizer's `eval train` step runs it in this image with the package mounted read-only:
+
+```sh
+docker run --rm -v $(pwd):/app:ro -v <data>/eval:/eval -v transaction-modeller-cache:/home/jovyan/.cache \
+  --entrypoint python transaction-modeller /app/train.py asb /eval/time/asb/train.csv /eval/time/asb/model
+```
+
 ## Commands
 
 ### Build docker image
