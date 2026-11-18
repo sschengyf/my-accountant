@@ -1,40 +1,41 @@
 # Bank Statement Labeller
 
-A processor to label the bank statement based on my existing ledger.
+Labels bank statements with the categories and transfers already recorded in MoneyWiz. The labelled files are the training and history data for the categorizer.
 
 ## Usage
 
 ```bash
 yarn install
-yarn workspace js-bank-statement-labeller label-bank-statement <BANK_NAME> <STATEMENT_FILE> <LEDGER_FILE> [-o <OUTPUT_FILE>]
+yarn workspace js-bank-statement-labeller label-bank-statement [account-dir...]
 ```
 
-Relative paths are resolved against the data directory: `DATA_DIR` if set, otherwise `<repo>/data`. Absolute paths are used as given. When the statement is in `raw/<bank>-<account>/`, the output defaults to `labelled/<bank>-<account>.csv`; otherwise pass `-o`. The output is written atomically. `label-bank-statement` rebuilds `js-bank-statement-core` first.
+- Reads every CSV statement in `DATA_DIR/raw/<account-dir>/` and the MoneyWiz export of all accounts `DATA_DIR/raw/moneywiz.csv` (exported with dates as `YYYY/MM/DD`). `DATA_DIR` defaults to `<repo>/data`.
+- Without arguments, every directory under `raw/` is labelled. One failing account is reported and the others still run; the exit code is 1 if any failed.
+- Writes `DATA_DIR/labelled/<account-dir>.csv` atomically and prints a summary of counts per account (no payees or amounts).
+- `label-bank-statement` rebuilds `js-bank-statement-core` first.
 
-## Supported banks
+## Account directories
 
-- `ASB`
-- `ANZ`
-- `KIWIBANK`
+- The name is `<bank>-<account slug>`: the bank prefix (`asb`, `anz`, `kiwibank`) picks the parser, and the MoneyWiz account is the one whose slug is the directory name (`ASB Functor Limited` → `asb-functor-limited`).
+- Put statements in under the names the bank gave them. Date ranges may overlap: for each day, all rows come from the file whose last date is latest (then the one with the most rows that day, then the first by name). Rows are never de-duplicated one by one, so identical transactions on the same day are kept.
 
-Statements must be CSV; they are parsed by `js-bank-statement-core`.
+## Matching
 
-## Example
+Statement rows are matched to the ledger rows of the same account; each ledger row is used at most once. Ledger rows with neither a category nor a transfer account are manual balance adjustments (made instead of recording interest); they are not labels, so they are skipped and counted apart in the summary.
+
+1. Same date and amount (amounts compared in cents).
+2. Rows still unmatched look for the same amount within ±3 days. If a row's candidates have different categories or transfer accounts, it is left empty and counted as ambiguous. The others get as many matches as possible, preferring closer dates.
+
+A MoneyWiz row with an unreadable date or amount fails only its own account. Errors and summaries never print payees, amounts or statement file names (ANZ and Kiwibank names start with the account number).
+
+The output has the statement columns plus `Account`, `Category` (formatted with `>` between levels) and `Transfers` (the other account of a transfer). Unmatched rows keep both empty. Interest rows are expected to stay unmatched (interest was never recorded in MoneyWiz) and are counted separately in the summary; the count is a text search for "interest", so a merchant with that word in its name is counted too.
+
+The labelled files hold Payee and Memo text written partly by other parties. Fields are not escaped for spreadsheets, so a value starting with `=` could run as a formula if a file is opened in Excel or Numbers; read them as data rather than opening them in a spreadsheet.
+
+## First categories.json
 
 ```bash
-yarn workspace js-bank-statement-labeller label-bank-statement ASB \
-  raw/asb-functor-limited/statement-2025-10_2026-10.csv \
-  legacy-moneywiz/asb-functor-limited.csv
+yarn workspace js-bank-statement-labeller suggest-categories
 ```
 
-## File format
-
-The ledger file is a Money Wiz CSV export. Rows are matched against the bank statement by **date and amount** (exact match on both).
-
-| Bank     | Statement date format | Ledger date format |
-|----------|-----------------------|--------------------|
-| ASB      | `YYYY/MM/DD`          | `YYYY/MM/DD`       |
-| ANZ      | `DD/MM/YYYY`          | `YYYY/MM/DD`       |
-| KIWIBANK | `YYYY-MM-DD`          | `YYYY/MM/DD`       |
-
-Transactions that have no matching ledger entry will have an empty `Category` column in the output and must be labelled manually.
+Writes `CONFIG_DIR/categories.json` (default `<repo>/config`) from the categories used in `raw/moneywiz.csv`, plus `Interest`, and prints each with its count. It never overwrites an existing file; edit that by hand. See `config/categories.example.json` for the format.

@@ -1,4 +1,5 @@
-import { joinNonEmpty, readRecords } from './read-records';
+import { readRecords } from '../csv';
+import { joinNonEmpty } from './join-non-empty';
 import { StatementParser, validated } from './parse-result';
 
 // Convert Kiwibank date YYYY-MM-DD to YYYY/MM/DD

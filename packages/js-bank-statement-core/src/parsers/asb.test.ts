@@ -57,12 +57,14 @@ describe('parseAsb', () => {
     });
   });
 
-  it('rejects a row without an amount', () => {
+  it.each(['', 'n/a'])('rejects a row whose amount is %j', (amount) => {
     expect(
-      parseAsb(asbCsv('2026/03/23,1,EFTPOS,,"A","B",-1.00', '2026/03/24,2,EFTPOS,,"A","B",')),
+      parseAsb(
+        asbCsv('2026/03/23,1,EFTPOS,,"A","B",-1.00', `2026/03/24,2,EFTPOS,,"A","B",${amount}`),
+      ),
     ).toEqual({
       ok: false,
-      error: 'Row 2: missing amount.',
+      error: 'Row 2: unrecognised amount.',
     });
   });
 

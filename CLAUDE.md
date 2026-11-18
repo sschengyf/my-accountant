@@ -38,8 +38,11 @@ npx prettier --check "packages/js-bank-statement-*/src/**/*.ts"
 
 ### Run labeller CLI
 ```sh
-# Relative paths resolve against DATA_DIR (default <repo>/data); output defaults to labelled/<account dir>.csv
-yarn workspace js-bank-statement-labeller label-bank-statement ASB raw/asb-functor-limited/statement-2025-10_2026-10.csv legacy-moneywiz/asb-functor-limited.csv
+# Labels raw/<account dir>/*.csv with raw/moneywiz.csv (DATA_DIR, default <repo>/data); no args = all dirs
+yarn workspace js-bank-statement-labeller label-bank-statement [account-dir...]
+
+# First config/categories.json from raw/moneywiz.csv (never overwrites)
+yarn workspace js-bank-statement-labeller suggest-categories
 ```
 
 ### Build Docker images
@@ -77,7 +80,7 @@ Bank statement CSV (ASB / ANZ / Kiwibank)
 
 ### js-bank-statement-core
 
-Shared, I/O-free code used by the labeller and the categorizer: the `Transaction` type and one CSV statement parser per bank (`STATEMENT_PARSERS`, `isBank`). Parsers take CSV text and return `{ ok: true, transactions } | { ok: false, error }`. CSV is read with core's own RFC 4180 parser (every field as text, trimmed); dates are normalised to `YYYY/MM/DD`. Statements are CSV only; xlsx is rejected.
+Shared, I/O-free code used by the labeller and the categorizer: the `Transaction` type with amount (`amountToCents`) and date (`daysBetween`) helpers, CSV reading and writing (`parseCsv`, `readRecords`, `formatCsv`), one CSV statement parser per bank (`STATEMENT_PARSERS`, `isBank`), category normalisation and `categories.json` validation (`formatCategory`, `normalizeCategory`, `parseCategoriesConfig`) and the merchant key (`payeeKey`). Parsers take CSV text and return `{ ok: true, transactions } | { ok: false, error }`. CSV is read with core's own RFC 4180 parser (every field as text, trimmed); dates are normalised to `YYYY/MM/DD`. Statements are CSV only; xlsx is rejected.
 
 ### js-bank-statement-categorizer
 
@@ -106,7 +109,7 @@ DEPLOYMENT_ENV   # "local" or "gcp"
 
 ### js-bank-statement-labeller
 
-CLI only (no server). Parses a bank statement CSV with core, reads a MoneyWiz ledger export (still via `xlsx`), matches rows by `Date` + `Amount`, copies the `Category` column into the statement rows and writes a CSV.
+CLI only (no server). For each account directory `data/raw/<bank>-<account>/`: parses every statement with core and merges overlapping files per day, reads the account's rows from the all-accounts MoneyWiz export `data/raw/moneywiz.csv`, matches by date + amount (then ±3 days), and writes `data/labelled/<bank>-<account>.csv` with `Account`, `Category` and `Transfers`. `suggest-categories` writes the first `config/categories.json`.
 
 ### transaction-modeller
 

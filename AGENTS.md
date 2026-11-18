@@ -13,9 +13,11 @@ flowchart LR
 ```
 
 - `js-bank-statement-core`: pure functions that the labeller and the categorizer must share exactly. No I/O: callers read files and pass strings in.
-  - `src/transaction/`: the `Transaction` type.
-  - `src/parsers/`: bank statement CSV text → `Transaction[]`, one parser per bank, and the shared CSV parser.
-  - Later stages add `src/categories/` (category normalisation) and `src/payee/` (payee key normalisation).
+  - `src/transaction/`: the `Transaction` type, amount parsing (`amountToCents`) and calendar-date arithmetic (`daysBetween`, in UTC).
+  - `src/csv/`: the RFC 4180 reader (`parseCsv`, `readRecords`) and writer (`formatCsv`).
+  - `src/parsers/`: bank statement CSV text → `Transaction[]`, one parser per bank.
+  - `src/categories/`: category formatting and alias normalisation, `categories.json` validation.
+  - `src/payee/`: the merchant key.
 - Anything that turns a bank statement into transactions, or normalises a category or payee, lives in core and nowhere else. Do not add a second implementation in a consuming package.
 - The Slack bot talks to the categorizer over HTTP and does not depend on core.
 - Core is consumed through its package entry (`js-bank-statement-core`), compiled to `dist/`. Jest in consuming packages maps the import to core's `src/`, so tests need no build. Everything else reads `dist/`: `label-bank-statement` and the categorizer's `dev` (nodemon also watches core's `src/`) rebuild core first; before `tsc --noEmit` in a consuming package, build core (`yarn workspace js-bank-statement-core build`, or `lerna run build` for everything in dependency order).
@@ -26,7 +28,7 @@ flowchart LR
 - Core reads CSV with its own RFC 4180 parser (quotes, commas inside quotes, `""` escapes, `\r\n`, BOM). Every field is read as text; never let a library guess types (xlsx turned ANZ `DD/MM` dates into US dates and reformatted ASB dates).
 - A quote opens a quoted field only at the start of a field; elsewhere it is literal text. An unterminated quoted field is an error.
 - Every field is trimmed of leading and trailing whitespace.
-- `Transaction.Date` is always `YYYY/MM/DD` and `Amount` is never empty: every parser's output passes one shared validation, and a row that fails rejects the file (the error names the row number, not its content). Amounts stay as the bank wrote them.
+- `Transaction.Date` is always `YYYY/MM/DD` and `Amount` is always readable by `amountToCents`: every parser's output passes one shared validation, and a row that fails rejects the file (the error names the row number, not its content). Amounts stay as the bank wrote them.
 - Parsers return `{ ok: true, transactions } | { ok: false, error }`; missing header or columns are expected errors, not exceptions.
 
 ## MoneyWiz CSV import
@@ -60,7 +62,7 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 ## Config and data
 
 - `config/` (`CONFIG_DIR`): files the user maintains. Gitignored except `*.example.json`.
-- `data/` (`DATA_DIR`): all runtime data, contents gitignored. `data/raw/<bank>-<account-slug>/` holds bank statement CSVs under the names the bank gave them; their date ranges may overlap (merged per day, see `PLAN.md` design decision 2). The bank prefix picks the parser. Only statement directories and `moneywiz.csv` go under `raw/`. `data/legacy-moneywiz/` holds the old single-account MoneyWiz exports used for the stage 0 baseline, until a full `raw/moneywiz.csv` replaces them.
+- `data/` (`DATA_DIR`): all runtime data, contents gitignored. `data/raw/<bank>-<account-slug>/` holds bank statement CSVs under the names the bank gave them; their date ranges may overlap (merged per day, see `PLAN.md` design decision 2). The bank prefix picks the parser. Only statement directories and `moneywiz.csv` go under `raw/`. `data/legacy-moneywiz/` held the old single-account MoneyWiz exports for the stage 0 baseline; `raw/moneywiz.csv` replaced them and nothing reads them any more.
 - `agent-context/`: files exchanged with the user (samples, reports, drafts). Gitignored, never read by the app.
 - Packages do not store data in their own folders. Real financial data never goes into tests or fixtures; use made-up values.
 
@@ -72,7 +74,7 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 - Do not mutate inputs: use `map` / `filter`, copy before sorting.
 - Write files in `DATA_DIR` atomically (write a temp file, then rename).
 - Unit tests sit next to the code (`foo.ts` → `foo.test.ts`); shared fixtures in `test/fixtures/`.
-- Logs never contain account numbers, payee names or amounts; log counts and sources only.
+- Logs never contain account numbers, payee names or amounts; log counts and sources only. File names and paths count too: ANZ and Kiwibank statement names start with the account number, so name a file by its position and report file system errors by their code.
 - Code, comments, identifiers and commit messages are in English.
 
 ## Tooling

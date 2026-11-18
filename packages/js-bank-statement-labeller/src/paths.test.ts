@@ -1,9 +1,11 @@
 import path from 'path';
-import { dataDirFrom, defaultOutputPath, resolveDataPath } from './paths';
+import { configDirFrom, dataDirFrom, labelledPath, ledgerPath, statementDir } from './paths';
+
+const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
 describe('dataDirFrom', () => {
   it('defaults to the repository data directory', () => {
-    expect(dataDirFrom(undefined)).toBe(path.resolve(__dirname, '..', '..', '..', 'data'));
+    expect(dataDirFrom(undefined)).toBe(path.join(repoRoot, 'data'));
   });
 
   it('uses DATA_DIR when set', () => {
@@ -11,27 +13,20 @@ describe('dataDirFrom', () => {
   });
 });
 
-describe('resolveDataPath', () => {
-  it('resolves relative paths against the data directory', () => {
-    expect(resolveDataPath('raw/anz-go/statement.csv', '/data')).toBe(
-      '/data/raw/anz-go/statement.csv',
-    );
+describe('configDirFrom', () => {
+  it('defaults to the repository config directory', () => {
+    expect(configDirFrom(undefined)).toBe(path.join(repoRoot, 'config'));
   });
 
-  it('keeps absolute paths', () => {
-    expect(resolveDataPath('/tmp/statement.csv', '/data')).toBe('/tmp/statement.csv');
+  it('uses CONFIG_DIR when set', () => {
+    expect(configDirFrom('/srv/accountant-config')).toBe('/srv/accountant-config');
   });
 });
 
-describe('defaultOutputPath', () => {
-  it('names the output after the account directory', () => {
-    expect(defaultOutputPath('/data/raw/asb-budget/statement-2026-11.csv', 'asb', '/data')).toBe(
-      '/data/labelled/asb-budget.csv',
-    );
-  });
-
-  it('returns undefined when the directory does not match the bank', () => {
-    expect(defaultOutputPath('/data/raw/anz-go/statement.csv', 'asb', '/data')).toBeUndefined();
-    expect(defaultOutputPath('/tmp/statement.csv', 'asb', '/data')).toBeUndefined();
+describe('data layout', () => {
+  it('places the ledger, statements and labelled output under the data directory', () => {
+    expect(ledgerPath('/data')).toBe('/data/raw/moneywiz.csv');
+    expect(statementDir('/data', 'anz-go')).toBe('/data/raw/anz-go');
+    expect(labelledPath('/data', 'anz-go')).toBe('/data/labelled/anz-go.csv');
   });
 });

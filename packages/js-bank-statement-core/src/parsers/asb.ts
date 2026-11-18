@@ -1,4 +1,4 @@
-import { readRecords } from './read-records';
+import { readRecords } from '../csv';
 import { StatementParser, validated } from './parse-result';
 
 // ASB exports a few metadata lines first; the header follows the "Ledger Balance" line.

@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as ort from 'onnxruntime-node';
 import { pipeline, env } from '@xenova/transformers';
 import { Transaction } from 'js-bank-statement-core';
+import { maxProbabilityPerRow } from './probabilities';
 import { TransactionCategorized } from './types';
 
 if (process.env.TRANSFORMERS_CACHE) {
@@ -57,16 +58,12 @@ export async function categorizeStatementData(
     },
   } = result;
 
-  const categorizedData = data.map((row, i) => {
-    const category = labelData[i];
-    const probabilities = probabilitiesData.slice(i * numCategories, (i + 1) * numCategories - 1);
-
-    return {
-      ...row,
-      'Predicted Category': category || 'Uncategorized',
-      Probability: Math.max(...probabilities),
-    };
-  });
+  const maxProbabilities = maxProbabilityPerRow(probabilitiesData, numCategories);
+  const categorizedData = data.map((row, i) => ({
+    ...row,
+    'Predicted Category': labelData[i] || 'Uncategorized',
+    Probability: maxProbabilities[i],
+  }));
 
   return categorizedData;
 }
