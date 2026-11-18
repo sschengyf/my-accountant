@@ -263,6 +263,8 @@ flowchart LR
 
 ### 阶段 1a：数据质量
 
+状态：已完成（2026-11-18，commit `f52dea4`）。
+
 1. 修复 `categorizer.ts` 概率 `slice` 的 bug，并补单元测试。
 2. 类别规范化（格式 / 完整两级）与商户键规范化函数放入 core（`src/categories/`、`src/payee/`）。
 3. labeller：
@@ -272,7 +274,7 @@ flowchart LR
    - 第二轮：对剩下的行在 ±3 天内找同金额的账本记录，取日期最近的；有多条候选且类别不同时留空，计为“有歧义”。
    - 输出新增 `Transfers` 列，保留转账行；类别只做格式规范化。
    - 运行结束打印汇总：精确匹配、误差匹配、有歧义、未匹配、转账各多少行。
-4. 生成 `config/categories.example.json`（虚构示例）和你的初版 `config/categories.json`（从数据生成，含新增的 `Interest`，由你修改）。别名不由脚本猜：我根据生成的类别列表提出建议，你决定后写入。
+4. 生成 `config/categories.example.json`（虚构示例）和你的初版 `config/categories.json`（从数据生成，含新增的 `Interest`，由你修改）。别名不由脚本猜：我根据生成的类别列表提出建议，你决定后写入。决定（2026-11-18）：建议的几组都不合并，`aliases` 暂为空；`Housing > House Insurance 2` 是第二套房子的保险，与 `Housing > Home Insurance` 分开。样本很少的类别、已结束的类别（`House sale`、`Rental` 等）和层级不统一的类别暂不处理，原样保留。
 
 实现细节（2026-11-16，计划未规定的部分）：
 
