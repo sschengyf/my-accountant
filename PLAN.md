@@ -86,7 +86,9 @@ flowchart TD
 
 ### 关键设计决定
 
-1. **商户键（payee key）**：小写、去掉数字和 `*#`、合并空格。ASB 用 `Payee`，ANZ 用 parser 已提取的 `Payee`。查表、评估分组都用这个键。
+1. **商户键（merchant key）**：由 `Payee` 和对方账号组成。`Payee` 部分小写、去掉数字和 `*#`、合并空格（`payeeKey`）；交易有对方账号（目前只有 Kiwibank 的 `Other Party Account Number`，解析为 `counterpartyAccount`）时，再加上只保留数字的对方账号。ASB、ANZ 没有对方账号，键和以前一样。查表、评估分组、LLM 去重都用这个键，定义只在 core 里有一份。
+   - 原因（2026-11-20）：Kiwibank 的房贷还款和 Kiwibank 几个账户之间的互转都是同一个户名，只按户名查，最大的键（131 行）里房贷只占 68%，整批进待确认。按 labelled 数据统计，“某个标签占 80% 以上的键”覆盖的行数：只用户名 8 / 187，户名 + Memo 102 / 187，户名 + 对方账号 174 / 187（同一批数据上数的，只说明分得开，真实效果看评估）。
+   - 局限：房贷换了新贷款账号时，第一次查不到历史，交给分类器或待确认。
 2. **配置与数据分开**，都在仓库根目录，由各个包共用：
    ```
    config/            CONFIG_DIR，你维护；gitignore（*.example.json 除外）
@@ -128,7 +130,7 @@ flowchart TD
    }
    ```
    - `bank`、`accountNumber`（上传流水的账户才有）：用于识别上传的文件属于哪个账户（设计决定 15）。有 `bank` 的账户即“上传账户”，其余只是转账对象。
-   - `identifiers`（可选）：不区分大小写的子串，匹配 `Payee + Memo`，可以写账号也可以写文本，用于识别转给这个账户的交易。
+   - `identifiers`（可选）：用于识别转给这个账户的交易，可以写账号也可以写文本。在 `Payee` 和 `Memo` 里分别按不区分大小写的子串查找；交易有对方账号时，含数字的 identifier 还和对方账号比较，两边都只保留数字后完全相同才算命中（写不写 `-` 都可以）。
    - `notes`（可选）：你对这个账户的说明和分类规则（例如哪些算 `Company cost`），分类该账户的交易时写进 LLM 提示。随时可改，下次请求生效。
    - 加载时校验：每个 identifier 至少 4 个字符，各账户之间不重复；`moneyWizName` 不重复。否则整个文件按“校验失败”处理。
    - 一笔交易命中多个账户 → 待确认；例外：转入命中的账户全是上传账户时确定为转账、不输出（设计决定 16）。
@@ -141,7 +143,7 @@ flowchart TD
 7. **分类器接口**：`Classifier` 接口，实现 `OllamaClassifier` 和 `OnnxClassifier`；调用方只依赖接口。`OLLAMA_URL`、`OLLAMA_MODEL` 来自环境变量，未配置时只用 ONNX。
 8. **Ollama 调用**：
    - `/api/chat`，用 JSON schema 约束输出 `{ category, confident }`，`temperature: 0`，关闭思考模式。
-   - 提示包含类别列表、类别说明、该账户的 `notes`、每个类别几个**同一账户**的历史商户例子（只取自构建历史所用的数据），以及交易的商户、去掉数字后的 Memo、类型、金额。不含账号、日期。
+   - 提示包含类别列表、类别说明、该账户的 `notes`、每个类别几个**同一账户**的历史商户例子（只取自构建历史所用的数据，只用 `Payee`，不带商户键里的对方账号），以及交易的商户、去掉数字后的 Memo、类型、金额。不含账号、日期。
    - 同一份文件内**按商户键去重**后再调用，结果套用到该商户的所有交易。
    - 单次请求超时 30 秒，整份文件总截止时间 3 分钟（均可由环境变量配置）。超过截止时间后剩下的交易走 ONNX。不重试，失败即降级。
    - 初版逐个商户串行请求（Ollama 同时也在服务简报 agent），太慢再考虑批量。
@@ -371,7 +373,10 @@ flowchart LR
 - **`accounts.json` 校验**：顶层只有 `accounts`；`moneyWizName` 非空且不重复；`bank` 可选，必须是 `asb` / `anz` / `kiwibank`；`accountNumber` 可选（阶段 2b 要求上传账户必须填）；`identifiers` 可选，每个去掉首尾空格后至少 4 个字符，不区分大小写时各账户之间不重复；`notes` 可选；不认识的字段算校验失败，以免拼错的字段被静默忽略。报错只写账户名和原因，不写 identifier 的值（可能是账号）。
 - **初版 `config/accounts.json`** 由我生成：17 个账户，名称和账本一致；11 个上传账户填 `bank`，`notes` 按待定问题 6 的答案填；`identifiers` 和 `accountNumber` 留空，由你填。另提交一份虚构的 `config/accounts.example.json`。
 - **identifiers 参考文件**：由一次性脚本生成到 `agent-context/transfer-texts.csv`，按对方账户列出 labelled 数据里转账行的 Payee、Memo 和出现次数。只写文件，不在终端或对话里显示内容。这个脚本不进仓库；文件里可能有账号，identifiers 填完后删除。
-- **账户规则**：在 `Payee + " " + Memo` 里不区分大小写地查找子串，跳过交易所在账户自己的 identifiers。命中 1 个账户 → 转账（`account-rule`）；命中多个 → 待确认，建议里列出候选账户。转入、转出的区别是阶段 2b 的事，本阶段两种方向一样处理。Kiwibank 的对方账号（`counterpartyAccount`）labelled 数据里没有，留到阶段 2b。
+- **账户规则**：在 `Payee` 和 `Memo` 里分别不区分大小写地查找子串（一个 identifier 不会跨两个字段命中）；交易有对方账号时，含数字的 identifier 只保留数字后与只保留数字的对方账号完全相同也算命中（设计决定 3）。跳过交易所在账户自己的 identifiers。命中 1 个账户 → 转账（`account-rule`）；命中多个 → 待确认，建议里列出候选账户。转入、转出的区别是阶段 2b 的事，本阶段两种方向一样处理。用 `accountNumber` 识别上传账户（设计决定 16）仍在阶段 2b。
+- **对方账号进入 labelled 数据**（2026-11-20）：labelled CSV 在 `Transfers` 后增加 `Counterparty Account` 列（ASB、ANZ 为空），labeller 写入，core 的 `LABELLED_COLUMNS` / `formatLabelled` / `parseLabelled` 一起改。缺这一列的旧 labelled 文件按格式错误处理，提示重新运行 labeller，不做兼容。core 提供 `merchantKey({ Payee, counterpartyAccount })`，`payeeKey` 只作为它的一部分；历史、评估切分和查表都改用 `merchantKey`。`Payee` 部分为空但有对方账号时，键不为空，照常查表。
+- **对方账号的隐私**：`history.json` 的键里会有对方账号，它在 gitignore 的 `data/` 下；日志、报告、评估输出仍然只有计数，不打印键。
+- **identifiers 参考**：`agent-context/transfer-texts.csv` 没有对方账号；Kiwibank 账户的账号你从网银或流水里直接填。
 - **`history.json`**：`{ "version": 1, "accounts": { 账户: { 商户键: { "categories": { 类别: 次数 }, "transfers": { 对方账户: 次数 } } } } }`。版本号不认识时按“校验失败”处理。只收有类别或转账对象的行；商户键为空的行跳过。
 - **`build-history`**：读取 `data/labelled/*.csv` 和 `config/categories.json`，原子写入 `data/history.json`，打印账户数、商户键数、行数。类别经完整规范化；有不在 `categories.json` 里的类别时全部列出，并且不写文件，旧的历史保持不变。`refresh-history`（根目录命令）依次运行 labeller 和 `build-history`；labeller 有账户失败时就停下，不用旧的 labelled 文件生成历史。
 - **查表**：某商户键的总次数 = 各类别次数 + 各转账次数。
@@ -409,7 +414,7 @@ flowchart LR
 
 - 转账识别准确率 ≥ 95%；Tran Type 只会是转账的交易被误分为消费类别的笔数为 0，其余转账被误分为消费的笔数如实报告；消费被误判为转账（规则或历史）的笔数为 0。
 - 历史层准确率 ≥ 90%（阈值在同一测试集上选出，见实现细节）；总体准确率（待确认计为错误）高于阶段 1b 基线。
-- 单元测试覆盖：商户键、账户规则（校验、多重命中）、按账户查表与阈值、转账兜底、只会是转账的 Tran Type、空商户键、未知账户、文件缺失或校验失败时的降级。
+- 单元测试覆盖：商户键（含对方账号、只有对方账号）、账户规则（校验、多重命中、对方账号带不带 `-`、不含数字的 identifier 不和对方账号比较）、按账户查表与阈值、转账兜底、只会是转账的 Tran Type、空商户键、未知账户、文件缺失或校验失败时的降级。
 - 你本人用 `refresh-history` 刷新一次历史。
 
 ### 阶段 2b：多账户批处理与转账配对
