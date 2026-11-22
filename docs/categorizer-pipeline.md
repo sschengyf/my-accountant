@@ -43,9 +43,13 @@ flowchart TD
   rules -->|exactly one account| t1([Transfer, source account-rule])
   rules -->|several accounts| r1([Review: rule-multiple-accounts])
   rules -->|none| hist{2. History<br/>this account + merchant key}
-  hist -->|one transfer account ≥ threshold| t2([Transfer, source history])
-  hist -->|one category ≥ threshold| c2([Category, source history])
-  hist -->|mostly transfers, different accounts| r2([Review: history-transfer-mixed])
+  hist -->|one transfer account ≥ threshold| hcheck{Seen at least twice<br/>and in accounts.json?}
+  hcheck -->|yes| t2([Transfer, source history])
+  hcheck -->|no| r8([Review: history-single-transfer /<br/>history-unknown-account])
+  hist -->|one category ≥ threshold| ccheck{Tran Type only ever<br/>used by transfers?}
+  ccheck -->|no| c2([Category, source history])
+  ccheck -->|yes| r9([Review: possible-transfer<br/>suggests the category])
+  hist -->|more than half transfers, different accounts| r2([Review: history-transfer-mixed])
   hist -->|seen, nothing reaches threshold| r3([Review: history-mixed<br/>suggests top category])
   hist -->|never seen| tt{Tran Type only ever<br/>used by transfers?}
   tt -->|yes| r4([Review: possible-transfer])
@@ -96,6 +100,7 @@ flowchart TD
 
 - The counterparty account (Kiwibank only) wins because it is an exact match, while text is a substring: money from an ASB sub-account arrives with the sub-account's number but the main account's holder name.
 - Spaces and dashes are ignored because banks format account numbers differently: ASB's internal transfers write `12-3456- 1234567-00` (made-up digits) with an extra space.
+- Text identifiers are substrings with spaces removed, so word boundaries do not count: `to savings` also matches `AUTO SAVINGS PLAN`. A match is a transfer outright, so keep text identifiers long and specific; account numbers are safest.
 - On load, identifiers must be at least 4 characters without spaces and dashes, and no two accounts may share one (compared the same way); otherwise the whole file is invalid and rules are skipped.
 
 ## 2. History
@@ -120,12 +125,14 @@ flowchart TD
   t -->|yes| tr[Transfer to that account]
   t -->|no| c{Top category<br/>share ≥ threshold?}
   c -->|yes| cat[That category, renormalised<br/>and checked against categories.json]
-  c -->|no| tm{All transfers together<br/>≥ threshold?}
+  c -->|no| tm{All transfers together<br/>more than half?}
   tm -->|yes| rtm[Review: transfer to which account?]
   tm -->|no| rm[Review: suggest top category with its share]
 ```
 
 A merchant seen but mixed goes to review, not to the classifier: the classifier learned from the same rows and cannot tell either.
+
+Transfers are held to more than categories, because a wrong transfer books money in another account: a transfer account seen only once goes to review, and so does one `accounts.json` does not list (for example renamed in MoneyWiz since the history was built; only checked when `accounts.json` loaded). A history category for a row whose Tran Type is transfer-only also goes to review: those types were only ever transfers in the data.
 
 ## 3. Classifier
 
@@ -150,7 +157,7 @@ Each file can be missing or invalid; the run continues with less and returns a w
 | Problem                               | Effect                                                 |
 | ------------------------------------- | ------------------------------------------------------ |
 | `accounts.json` missing or invalid    | rules skipped; history still looked up by account name |
-| account not listed in `accounts.json` | history skipped                                        |
+| account not listed in `accounts.json` | rules and history skipped                              |
 | `history.json` missing or invalid     | history skipped                                        |
 | `categories.json` missing or invalid  | every category result goes to review (`no-categories`) |
 | ONNX fails to load or run             | its rows go to review (`classifier-failed`)            |
@@ -159,7 +166,7 @@ The categorizer logs the state of the three files at startup.
 
 ## Thresholds and evaluation
 
-Thresholds are constants in `pipeline/thresholds.ts` (history 0.8, ONNX 0 for now), chosen with `eval-all`:
+Thresholds are constants in `pipeline/thresholds.ts` (history 0.6, ONNX 0.5, chosen on 2026-11-22), set from `eval-all`:
 
 - **Time split**: train on rows up to a cutoff date, test on the last two months. History is built from the training rows only; rules use the real `accounts.json`; the full pipeline runs. Reports accuracy per source, review reasons and transfer errors, plus a sweep over history thresholds.
 - **Merchant split**: 25% of merchant keys are held out entirely, to measure the classifier on merchants it has never seen. Includes a sweep over ONNX thresholds.

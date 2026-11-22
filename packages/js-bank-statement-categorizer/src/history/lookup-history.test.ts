@@ -9,6 +9,11 @@ const history = {
       'mock pay': { categories: {}, transfers: { 'Mock Savings': 1, 'Mock Broker': 1 } },
       'mock mixed': { categories: { Groceries: 1 }, transfers: { 'Mock Savings': 1 } },
       'mock tie': { categories: { B: 1, A: 1 }, transfers: {} },
+      'mock split': {
+        categories: { Groceries: 4 },
+        transfers: { 'Mock Savings': 3, 'Mock Broker': 3 },
+      },
+      'mock empty': { categories: {}, transfers: {} },
       'mock bank 000000000000001': { categories: { Mortgage: 3 }, transfers: {} },
       'mock bank 000000000000002': { categories: {}, transfers: { 'Mock Savings': 2 } },
     },
@@ -48,6 +53,7 @@ describe('lookupHistory', () => {
       account: 'Mock Savings',
       share: 0.9,
       count: 10,
+      rows: 9,
     });
   });
 
@@ -56,6 +62,23 @@ describe('lookupHistory', () => {
       kind: 'transfer-mixed',
       accounts: ['Mock Broker', 'Mock Savings'],
     });
+  });
+
+  it('flags transfers to different accounts when they are more than half the rows', () => {
+    expect(look('Mock Split')).toEqual({
+      kind: 'transfer-mixed',
+      accounts: ['Mock Broker', 'Mock Savings'],
+    });
+  });
+
+  it('misses an entry with no counts instead of throwing', () => {
+    expect(look('Mock Empty')).toEqual({ kind: 'miss' });
+  });
+
+  it('never finds properties every object inherits', () => {
+    expect(look('Constructor')).toEqual({ kind: 'miss' });
+    expect(look('toString')).toEqual({ kind: 'miss' });
+    expect(look('Mock Store', 0.8, 'constructor')).toEqual({ kind: 'miss' });
   });
 
   it('suggests the most frequent category when no label reaches the threshold', () => {

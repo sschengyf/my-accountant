@@ -18,8 +18,12 @@ const isCounts = (value: unknown): value is Counts =>
   isRecord(value) &&
   Object.values(value).every((n) => typeof n === 'number' && Number.isInteger(n) && n > 0);
 
+// An entry with no counts at all has nothing to look up; build-history never writes one.
 const isEntry = (value: unknown): value is HistoryEntry =>
-  isRecord(value) && isCounts(value.categories) && isCounts(value.transfers);
+  isRecord(value) &&
+  isCounts(value.categories) &&
+  isCounts(value.transfers) &&
+  Object.keys(value.categories).length + Object.keys(value.transfers).length > 0;
 
 // Validates parsed JSON from history.json. Errors never quote merchant keys.
 export function parseHistory(json: unknown): Parsed<History> {

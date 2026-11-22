@@ -12,15 +12,11 @@ Trains a per-bank ML classifier on labelled transaction data and exports it to O
 
 1. Place a labelled CSV in `notebooks/data/<bank>-labelled-YYYY-MM.csv` with columns: `Category`, `Payee`, `Memo`, `Tran Type`
 2. Run the notebook and enter the bank name when prompted (e.g. `kiwibank`)
-3. Copy the output models to the categorizer:
-   ```sh
-   cp notebooks/models/<bank>_transaction_classifier.onnx ../js-bank-statement-categorizer/models/
-   cp notebooks/models/<bank>_transaction_categories.json ../js-bank-statement-categorizer/models/
-   ```
+3. The notebook writes to `notebooks/models/`, which is gitignored (its files come from real data). Production models are no longer copied from here: `yarn workspace js-bank-statement-categorizer train-production` trains them with `train.py` and writes them to the categorizer's `models/`.
 
 ## Training script
 
-`train.py <bank> <labelled.csv> <out-dir>` runs the notebook's training steps without prompts, on every row with a category, and writes `<bank>_transaction_classifier.onnx` and `<bank>_transaction_categories.json` (the class list) to `<out-dir>`. The categorizer's `eval train` step runs it in this image with the package mounted read-only:
+`train.py <bank> <labelled.csv> <out-dir>` runs the notebook's training steps without prompts, on every row with a category, and writes `<bank>_transaction_classifier.onnx` and `<bank>_transaction_categories.json` (the class list) to `<out-dir>`. The categorizer's `eval train` and `train-production` steps run it in this image with the package mounted read-only:
 
 ```sh
 docker run --rm -v $(pwd):/app:ro -v <data>/eval:/eval -v transaction-modeller-cache:/home/jovyan/.cache \

@@ -45,9 +45,19 @@ yarn workspace js-bank-statement-labeller label-bank-statement [account-dir...]
 yarn workspace js-bank-statement-labeller suggest-categories
 ```
 
+### History and production models
+```sh
+# Labeller, then build-history (data/labelled → data/history.json)
+yarn refresh-history
+yarn workspace js-bank-statement-categorizer build-history
+
+# Train each bank's production ONNX model on all labelled rows, then copy it into the categorizer's models/
+yarn workspace js-bank-statement-categorizer train-production
+```
+
 ### Evaluate the categorizer
 ```sh
-# Split data/labelled into data/eval, train ONNX per bank in the transaction-modeller image, report (data/eval/report.json)
+# Split data/labelled into data/eval, train ONNX per bank in the transaction-modeller image, run the pipeline, report (data/eval/report.json)
 yarn workspace js-bank-statement-categorizer eval-all
 ```
 
@@ -73,7 +83,7 @@ docker run -p 8989:8888 --rm -v $(pwd)/notebooks:/home/jovyan/work transaction-m
 
 This is a Lerna monorepo with Yarn workspaces. Lerna only manages the `packages/js-*` packages (not `transaction-modeller`). Node modules are hoisted to the root. Rules and conventions are in `AGENTS.md`; the current plan is in `PLAN.md`.
 
-Runtime data lives in `data/` (gitignored; statements in `data/raw/<bank>-<account>/`), user config in `config/`, files exchanged with the user in `agent-context/`.
+Runtime data lives in `data/` (gitignored; statements in `data/raw/<bank>-<account>/`, `history.json`), user config in `config/` (`categories.json`, `accounts.json`), files exchanged with the user in `agent-context/`.
 
 ### Pipeline overview
 
@@ -93,10 +103,11 @@ Shared, I/O-free code used by the labeller and the categorizer: the `Transaction
 Express API on port 3001. Key design points:
 
 - `POST /upload?bank=<asb|anz|kiwibank>&account=<MoneyWiz account>` accepts a multipart CSV statement, parses it with core, then calls `categorizeStatementData` → `generateMoneyWizCSV` → returns CSV. A non-CSV file or missing columns return 400 with the parser's error.
-- `categorizer.ts`: `classifyWithOnnx(transactions, modelPath)` loads an ONNX session per model path on first use and caches it (a failed load is not cached); `/upload` uses `models/<bank>_transaction_classifier.onnx`. The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is a module-level promise `await`ed inside the function, so it is initialised once.
+- `src/pipeline/`: layered classification (`classifyTransactions`): account rules (`src/account-rules/`, `config/accounts.json` identifiers), history per account and merchant key (`src/history/`, `data/history.json`), transfer-only Tran Types, then the classifier (`src/classifiers/`, behind the `Classifier` interface). Uncertain rows become review results. Missing or invalid files skip their layer with a warning. Thresholds in `pipeline/thresholds.ts`. Used by evaluation only until stage 3; flow in `docs/categorizer-pipeline.md`.
+- `src/classifiers/onnx/`: `classifyWithOnnx(transactions, modelPath)` loads an ONNX session per model path on first use and caches it (a failed load is not cached); `/upload` uses `models/<bank>_transaction_classifier.onnx`. The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is a module-level promise `await`ed inside the function, so it is initialised once.
 - `money-wiz-file-generator.ts`: Maps ASB fields to Money Wiz CSV columns. `Account` comes from the `account` query parameter; hardcodes `Currency: 'NZD'`, `Time: '9:00 AM'`. Dates are written as `M/D/YY`. A `sep=,` row is defined (`CSV_HEADER_ROW`) but not written.
-- `src/eval/`: the evaluation CLI (`eval-all`): time and merchant splits of the labelled data, training through `transaction-modeller/train.py` in Docker, metrics per account.
-- Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`). These are checked in and referenced relative to `__dirname`.
+- `src/eval/`: the evaluation CLI (`eval-all`): time and merchant splits of the labelled data, training through `transaction-modeller/train.py` in Docker, the full pipeline on the time split, threshold sweeps, metrics per account. Also `train-production`.
+- Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`, the class list). They are written by `train-production`, checked in and referenced relative to `__dirname`.
 
 ### js-slack-bot
 
@@ -116,7 +127,7 @@ DEPLOYMENT_ENV   # "local" or "gcp"
 
 ### js-bank-statement-labeller
 
-CLI only (no server). For each account directory `data/raw/<bank>-<account>/`: parses every statement with core and merges overlapping files per day, reads the account's rows from the all-accounts MoneyWiz export `data/raw/moneywiz.csv`, matches by date + amount (then ±3 days), and writes `data/labelled/<bank>-<account>.csv` with `Account`, `Category` and `Transfers`. `suggest-categories` writes the first `config/categories.json`.
+CLI only (no server). For each account directory `data/raw/<bank>-<account>/`: parses every statement with core and merges overlapping files per day, reads the account's rows from the all-accounts MoneyWiz export `data/raw/moneywiz.csv`, matches by date + amount (then ±3 days), and writes `data/labelled/<bank>-<account>.csv` with `Account`, `Category`, `Transfers` and `Counterparty Account` (Kiwibank only). `suggest-categories` writes the first `config/categories.json`.
 
 ### transaction-modeller
 

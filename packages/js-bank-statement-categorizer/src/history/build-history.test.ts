@@ -33,6 +33,19 @@ describe('buildHistory', () => {
     ]);
   });
 
+  it('stores merchant keys that are names of object properties as ordinary keys', () => {
+    const history = buildHistory([
+      labelledRow({ Payee: 'Constructor' }),
+      labelledRow({ Payee: '__proto__' }),
+    ]);
+    const byKey = history.accounts['Mock Account'];
+    expect(Object.keys(byKey)).toEqual(['__proto__', 'constructor']);
+    expect(JSON.parse(JSON.stringify(history)).accounts['Mock Account'].constructor).toEqual({
+      categories: { Groceries: 1 },
+      transfers: {},
+    });
+  });
+
   it('skips rows whose merchant key is empty', () => {
     expect(buildHistory([labelledRow({ Payee: '1234' })])).toEqual({ version: 1, accounts: {} });
   });

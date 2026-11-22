@@ -62,7 +62,7 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 
 ## Config and data
 
-- `config/` (`CONFIG_DIR`): files the user maintains. Gitignored except `*.example.json`.
+- `config/` (`CONFIG_DIR`): files the user maintains (`categories.json`, `accounts.json`). Gitignored except `*.example.json`, which hold made-up values and are checked by tests.
 - `data/` (`DATA_DIR`): all runtime data, contents gitignored. `data/raw/<bank>-<account-slug>/` holds bank statement CSVs under the names the bank gave them; their date ranges may overlap (merged per day, see `PLAN.md` design decision 2). The bank prefix picks the parser. Only statement directories and `moneywiz.csv` go under `raw/`. `data/legacy-moneywiz/` held the old single-account MoneyWiz exports for the stage 0 baseline; `raw/moneywiz.csv` replaced them and nothing reads them any more.
 - `agent-context/`: files exchanged with the user (samples, reports, drafts). Gitignored, never read by the app.
 - Packages do not store data in their own folders. Real financial data never goes into tests or fixtures; use made-up values.

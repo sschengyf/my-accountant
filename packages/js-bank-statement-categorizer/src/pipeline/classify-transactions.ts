@@ -1,5 +1,5 @@
 import { Bank, Transaction } from 'js-bank-statement-core';
-import type { Classifier } from '../classifiers';
+import type { Classifier, ClassifierResult } from '../classifiers';
 import { FileState } from '../files';
 import { Classification, review } from './classification';
 import { decideBeforeClassifier, fromClassifier, LayerContext } from './layers';
@@ -25,7 +25,8 @@ export async function classifyTransactions(
   const categories = loaded(sources.categories);
   const context: LayerContext = {
     ...statement,
-    accounts: accounts?.accounts,
+    // An unlisted account skips rules too: its own identifiers could not be skipped.
+    accounts: accountKnown ? accounts?.accounts : undefined,
     history: accountKnown ? loaded(sources.history) : undefined,
     categories,
     historyThreshold: thresholds.history,
@@ -36,7 +37,12 @@ export async function classifyTransactions(
   const pending = decided.flatMap((result, i) => (result ? [] : [i]));
   if (pending.length === 0) return { classifications: decided as Classification[], warnings };
 
-  const result = await classifier.classify(pending.map((i) => transactions[i]));
+  const returned = await classifier.classify(pending.map((i) => transactions[i]));
+  // Classifier output is untrusted: one prediction per transaction or none are used.
+  const result: ClassifierResult =
+    returned.ok && returned.predictions.length !== pending.length
+      ? { ok: false, error: 'wrong number of predictions' }
+      : returned;
   const fromLayer3 = new Map<number, Classification>(
     pending.map((index, n) => [
       index,

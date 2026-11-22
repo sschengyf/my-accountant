@@ -94,17 +94,45 @@ describe('classifyTransactions', () => {
     expect(result.warnings).toEqual(['onnx: ONNX inference failed.']);
   });
 
-  it('skips history for an account accounts.json does not list', async () => {
+  it('sends the rows to review when the classifier returns the wrong number of predictions', async () => {
+    const classifier: Classifier = {
+      source: 'onnx',
+      classify: async () => ({ ok: true, predictions: [{ category: 'Fuel', probability: 0.9 }] }),
+    };
+    const result = await classifyTransactions(rows, statement, sources, classifier);
+    expect(result.classifications[1]).toMatchObject({ reason: 'classifier-failed' });
+    expect(result.classifications[3]).toMatchObject({ reason: 'classifier-failed' });
+    expect(result.warnings).toEqual(['onnx: wrong number of predictions.']);
+  });
+
+  it('skips history when history.json is invalid, and warns', async () => {
     const { classifier } = fixedClassifier('Fuel');
     const result = await classifyTransactions(
-      [rows[0]],
+      rows,
+      statement,
+      { ...sources, history: { status: 'invalid', error: 'not valid JSON' } },
+      classifier,
+    );
+    expect(result.classifications.map((c) => c.source)).toEqual([
+      'onnx',
+      'onnx',
+      'account-rule',
+      'onnx',
+    ]);
+    expect(result.warnings).toEqual(['history.json invalid (not valid JSON): history skipped.']);
+  });
+
+  it('skips account rules and history for an account accounts.json does not list', async () => {
+    const { classifier } = fixedClassifier('Fuel');
+    const result = await classifyTransactions(
+      [rows[0], rows[2]],
       { account: 'Mock Other', bank: 'anz' },
       sources,
       classifier,
     );
-    expect(result.classifications[0]).toMatchObject({ source: 'onnx' });
+    expect(result.classifications.map((c) => c.source)).toEqual(['onnx', 'onnx']);
     expect(result.warnings).toEqual([
-      'Account "Mock Other" is not in accounts.json: history skipped.',
+      'Account "Mock Other" is not in accounts.json: account rules and history skipped.',
     ]);
   });
 
@@ -130,12 +158,18 @@ describe('classifyTransactions', () => {
     }
   });
 
-  it('sends every category to review without categories.json', async () => {
+  it.each([
+    [{ status: 'missing' as const }, 'categories.json missing'],
+    [
+      { status: 'invalid' as const, error: 'not valid JSON' },
+      'categories.json invalid (not valid JSON)',
+    ],
+  ])('sends every category to review when categories.json is %j', async (categories, warning) => {
     const { classifier } = fixedClassifier('Fuel');
     const result = await classifyTransactions(
       rows,
       statement,
-      { ...sources, categories: { status: 'missing' } },
+      { ...sources, categories },
       classifier,
     );
     expect(result.classifications.map((c) => c.kind)).toEqual([
@@ -144,8 +178,6 @@ describe('classifyTransactions', () => {
       'transfer',
       'review',
     ]);
-    expect(result.warnings).toEqual([
-      'categories.json missing: categories cannot be checked and go to review.',
-    ]);
+    expect(result.warnings).toEqual([`${warning}: categories cannot be checked and go to review.`]);
   });
 });

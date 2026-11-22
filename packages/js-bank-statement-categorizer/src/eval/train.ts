@@ -4,7 +4,14 @@ import path from 'path';
 import { isBank } from 'js-bank-statement-core';
 import { SPLIT_NAMES, SplitName } from './build-splits';
 import { modellerDir } from '../files';
-import { evalDir, modelDir, productionTrainFile, splitDir, trainFile } from './paths';
+import {
+  evalDir,
+  modelDir,
+  productionModelDir,
+  productionTrainFile,
+  splitDir,
+  trainFile,
+} from './paths';
 
 export const MODELLER_IMAGE = 'transaction-modeller';
 // Keeps the downloaded sentence-embedding model between runs, outside data/.
@@ -15,12 +22,12 @@ export type TrainResult = { split: SplitName; bank: string; ok: boolean };
 const inEval = (file: string) => path.posix.join('/eval', ...file.split(path.sep));
 
 // One training run: `trainFile` is relative to the eval directory; the model goes to `outDir`
-// inside the container, `/models` being an extra mount for the production models.
-export type TrainRun = { bank: string; trainFile: string; outDir: string; modelsDir?: string };
+// inside the container.
+export type TrainRun = { bank: string; trainFile: string; outDir: string };
 
 // The modeller package is mounted read-only, so editing train.py needs no image rebuild.
 // The container runs as jovyan (uid 1000). Docker Desktop maps file ownership; on a Linux host
-// whose user is not uid 1000, data/eval (and models/ for train-production) must be writable by uid 1000.
+// whose user is not uid 1000, data/eval must be writable by uid 1000.
 export function dockerTrainArgs(evalRoot: string, run: TrainRun): string[] {
   return [
     'run',
@@ -29,7 +36,6 @@ export function dockerTrainArgs(evalRoot: string, run: TrainRun): string[] {
     `${modellerDir}:/app:ro`,
     '-v',
     `${evalRoot}:/eval`,
-    ...(run.modelsDir ? ['-v', `${run.modelsDir}:/models`] : []),
     '-v',
     `${MODELLER_CACHE_VOLUME}:/home/jovyan/.cache`,
     // Skip the notebook start script and its log lines.
@@ -49,11 +55,10 @@ export const splitRun = (split: SplitName, bank: string): TrainRun => ({
   outDir: inEval(modelDir(split, bank)),
 });
 
-export const productionRun = (bank: string, modelsDir: string): TrainRun => ({
+export const productionRun = (bank: string): TrainRun => ({
   bank,
   trainFile: productionTrainFile(bank),
-  outDir: '/models',
-  modelsDir,
+  outDir: inEval(productionModelDir(bank)),
 });
 
 // Runs one training in the modeller container; true when it succeeded.

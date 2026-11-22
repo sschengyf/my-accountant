@@ -26,6 +26,13 @@ describe('parseHistory', () => {
       { version: 1, accounts: { 'Mock Everyday': { 'mock store': { categories: {} } } } },
       'entries for "Mock Everyday" are malformed',
     ],
+    [
+      {
+        version: 1,
+        accounts: { 'Mock Everyday': { 'mock store': { categories: {}, transfers: {} } } },
+      },
+      'entries for "Mock Everyday" are malformed',
+    ],
   ])('rejects %j', (json, error) => {
     expect(parseHistory(json)).toEqual({ ok: false, error });
   });

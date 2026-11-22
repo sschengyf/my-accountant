@@ -11,9 +11,19 @@ export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 // Reads and validates a JSON file. Errors never quote the file's content.
 export function readJsonFile<T>(file: string, parse: (json: unknown) => Parsed<T>): FileState<T> {
   if (!fs.existsSync(file)) return { status: 'missing' };
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf-8');
+  } catch (error) {
+    // Paths can hold account numbers; report the code only.
+    return {
+      status: 'invalid',
+      error: `cannot read (${(error as NodeJS.ErrnoException).code ?? 'unknown'})`,
+    };
+  }
   let json: unknown;
   try {
-    json = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    json = JSON.parse(text);
   } catch {
     return { status: 'invalid', error: 'not valid JSON' };
   }

@@ -17,9 +17,13 @@ describe('dockerTrainArgs', () => {
     ]);
   });
 
-  it('writes production models straight into the mounted models directory', () => {
-    const args = dockerTrainArgs('/data/eval', productionRun('anz', '/repo/models'));
-    expect(args).toContain('/repo/models:/models');
-    expect(args.slice(-3)).toEqual(['anz', '/eval/production/anz/train.csv', '/models']);
+  it('trains production models under the eval directory, mounting nothing else writable', () => {
+    const args = dockerTrainArgs('/data/eval', productionRun('anz'));
+    expect(args.filter((arg) => arg.includes(':/models'))).toEqual([]);
+    expect(args.slice(-3)).toEqual([
+      'anz',
+      '/eval/production/anz/train.csv',
+      '/eval/production/anz/model',
+    ]);
   });
 });

@@ -3,7 +3,13 @@ import path from 'path';
 import { Bank, CategoriesConfig, formatLabelled } from 'js-bank-statement-core';
 import { modelsDir, writeFileAtomic } from '../files';
 import { BankFile, toSamples } from '../samples';
-import { evalDir, PRODUCTION_DIR, productionTrainFile } from './paths';
+import {
+  evalDir,
+  modelFileNames,
+  PRODUCTION_DIR,
+  productionModelDir,
+  productionTrainFile,
+} from './paths';
 import { productionRun, runTraining } from './train';
 
 export type ProductionData = { ok: true; banks: Bank[] } | { ok: false; error: string };
@@ -33,10 +39,24 @@ export function writeProductionData(
   return { ok: true, banks };
 }
 
-// Trains each bank's production model straight into the categorizer's models/. train.py writes
-// only after training succeeds, so a failed bank keeps its previous model.
+// Copies a trained bank's files into models/, each atomically, only when both exist. Training
+// runs before this, so a crash during training never leaves models/ with half a pair.
+export function installModel(trainedDir: string, targetDir: string, bank: string): boolean {
+  const files = modelFileNames(bank);
+  if (!files.every((name) => fs.existsSync(path.join(trainedDir, name)))) return false;
+  const contents = files.map((name) => fs.readFileSync(path.join(trainedDir, name)));
+  files.forEach((name, i) => writeFileAtomic(path.join(targetDir, name), contents[i]));
+  return true;
+}
+
+// Trains each bank's production model under data/eval/production/<bank>/model/, then installs it
+// into the categorizer's models/. A bank that fails keeps its previous model.
 export const trainProduction = (dataDir: string, banks: Bank[]) =>
   banks.map((bank) => {
     console.log(`Training production model for ${bank}...`);
-    return { bank, ok: runTraining(evalDir(dataDir), productionRun(bank, modelsDir)) };
+    const root = evalDir(dataDir);
+    const ok =
+      runTraining(root, productionRun(bank)) &&
+      installModel(path.join(root, productionModelDir(bank)), modelsDir, bank);
+    return { bank, ok };
   });

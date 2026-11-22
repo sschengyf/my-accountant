@@ -15,6 +15,8 @@ const history = {
       'mock cafe': { categories: { Dining: 3, Groceries: 2 }, transfers: {} },
       'to savings': { categories: {}, transfers: { 'Mock Savings': 4 } },
       'mock pay': { categories: {}, transfers: { 'Mock Savings': 1, 'Mock Broker': 1 } },
+      'mock once': { categories: {}, transfers: { 'Mock Savings': 1 } },
+      'mock renamed': { categories: {}, transfers: { 'Old Savings': 3 } },
     },
   },
 };
@@ -110,6 +112,38 @@ describe('decideBeforeClassifier', () => {
     expect(decide({ Payee: 'To Savings', 'Tran Type': 'Transfer' })).toMatchObject({
       kind: 'transfer',
       source: 'history',
+    });
+  });
+
+  it('sends a history category for a transfer-only Tran Type to review with the suggestion', () => {
+    expect(decide({ Payee: 'Mock Store', 'Tran Type': 'Transfer' })).toEqual({
+      kind: 'review',
+      source: 'review',
+      reason: 'possible-transfer',
+      suggestion: { kind: 'category', category: 'Groceries', share: 1, from: 'history' },
+    });
+  });
+
+  it('sends a history transfer seen only once to review with the account', () => {
+    expect(decide({ Payee: 'Mock Once' })).toEqual({
+      kind: 'review',
+      source: 'review',
+      reason: 'history-single-transfer',
+      suggestion: { kind: 'transfer', accounts: ['Mock Savings'] },
+    });
+  });
+
+  it('sends a history transfer to an account not in accounts.json to review', () => {
+    expect(decide({ Payee: 'Mock Renamed' })).toEqual({
+      kind: 'review',
+      source: 'review',
+      reason: 'history-unknown-account',
+      suggestion: { kind: 'transfer', accounts: ['Old Savings'] },
+    });
+    // Without accounts.json the account cannot be checked, so history decides.
+    expect(decide({ Payee: 'Mock Renamed' }, { accounts: undefined })).toMatchObject({
+      kind: 'transfer',
+      account: 'Old Savings',
     });
   });
 

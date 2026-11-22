@@ -5,12 +5,13 @@ import { Account } from '../config';
 import { History, lookupHistory } from '../history';
 import { checkCategory, normalizeWith } from './check-category';
 import { Classification, review } from './classification';
+import { MIN_HISTORY_TRANSFER_ROWS } from './thresholds';
 import { TRANSFER_ONLY_TRAN_TYPES } from './transfer-tran-types';
 
 export type LayerContext = {
   account: string;
   bank: Bank;
-  accounts?: Pick<Account, 'moneyWizName' | 'identifiers'>[]; // undefined: rules skipped
+  accounts?: Pick<Account, 'moneyWizName' | 'identifiers'>[]; // undefined: rules skipped, history transfer accounts not checked
   history?: Pick<History, 'accounts'>; // undefined: history skipped
   categories?: Pick<CategoriesConfig, 'categories' | 'aliases'>; // undefined: nothing can be checked
   historyThreshold: number;
@@ -28,6 +29,7 @@ export function decideBeforeClassifier(
     if (hits.length > 1)
       return review('rule-multiple-accounts', { kind: 'transfer', accounts: hits });
   }
+  const transferOnly = TRANSFER_ONLY_TRAN_TYPES[context.bank].includes(transaction['Tran Type']);
   if (context.history) {
     const match = lookupHistory(
       context.history,
@@ -36,16 +38,33 @@ export function decideBeforeClassifier(
       context.historyThreshold,
     );
     switch (match.kind) {
-      case 'transfer':
+      case 'transfer': {
+        const suggestion = { kind: 'transfer' as const, accounts: [match.account] };
+        if (match.rows < MIN_HISTORY_TRANSFER_ROWS) {
+          return review('history-single-transfer', suggestion);
+        }
+        if (context.accounts && !context.accounts.some((a) => a.moneyWizName === match.account)) {
+          return review('history-unknown-account', suggestion);
+        }
         return {
           kind: 'transfer',
           account: match.account,
           source: 'history',
           historyRows: match.count,
         };
+      }
       case 'category': {
         const checked = checkCategory(match.category, context.categories, 'history', match.share);
         if (!checked.ok) return checked.review;
+        // These Tran Types were only ever transfers, so a past category for the merchant is suspect.
+        if (transferOnly) {
+          return review('possible-transfer', {
+            kind: 'category',
+            category: checked.category,
+            share: match.share,
+            from: 'history',
+          });
+        }
         return {
           kind: 'category',
           category: checked.category,
@@ -66,9 +85,7 @@ export function decideBeforeClassifier(
       }
     }
   }
-  if (TRANSFER_ONLY_TRAN_TYPES[context.bank].includes(transaction['Tran Type'])) {
-    return review('possible-transfer');
-  }
+  if (transferOnly) return review('possible-transfer');
   return undefined;
 }
 

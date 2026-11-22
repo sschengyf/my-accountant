@@ -9,6 +9,13 @@ export const splitDir = (dataDir: string, split: SplitName) => path.join(evalDir
 // Training data for the production models (train-production).
 export const PRODUCTION_DIR = 'production';
 export const productionTrainFile = (bank: string) => path.join(PRODUCTION_DIR, bank, 'train.csv');
+export const productionModelDir = (bank: string) => path.join(PRODUCTION_DIR, bank, 'model');
+
+// The files train.py writes for a bank, which /upload reads from models/.
+export const modelFileNames = (bank: string) => [
+  `${bank}_transaction_classifier.onnx`,
+  `${bank}_transaction_categories.json`,
+];
 
 // Relative to the eval directory, so the same path works inside the training container.
 export const bankDir = (split: SplitName, bank: string) => path.join(split, bank);

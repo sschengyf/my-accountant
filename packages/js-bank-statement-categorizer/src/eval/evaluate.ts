@@ -34,7 +34,8 @@ type Failed = { ok: false; error: string };
 
 const readRows = (file: string, missing: string): { ok: true; rows: Sample[] } | Failed => {
   if (!fs.existsSync(file)) return { ok: false, error: missing };
-  return parseLabelled(fs.readFileSync(file, 'utf-8'));
+  const parsed = parseLabelled(fs.readFileSync(file, 'utf-8'));
+  return parsed.ok ? parsed : { ok: false, error: `${parsed.error} Run the split step again.` };
 };
 
 // ONNX predictions for every row, timed after a warm-up so model loading is not counted.

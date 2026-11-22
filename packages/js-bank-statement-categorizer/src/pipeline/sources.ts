@@ -48,7 +48,7 @@ export function sourceWarnings(sources: PipelineSources, account: string): strin
     accounts.status !== 'loaded' && `accounts.json ${problem(accounts)}: account rules skipped.`,
     accounts.status === 'loaded' &&
       !accounts.value.accounts.some((a) => a.moneyWizName === account) &&
-      `Account "${account}" is not in accounts.json: history skipped.`,
+      `Account "${account}" is not in accounts.json: account rules and history skipped.`,
     history.status !== 'loaded' && `history.json ${problem(history)}: history skipped.`,
     categories.status !== 'loaded' &&
       `categories.json ${problem(categories)}: categories cannot be checked and go to review.`,
