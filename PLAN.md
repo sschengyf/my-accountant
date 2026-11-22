@@ -140,7 +140,7 @@ flowchart TD
 5. **类别规范化**（唯一一份，在 core 中），分两级：
    - **格式规范化**：`►` 转换为 ` > `、合并多余空格。labeller 输出只做这一级，因此 labeller 不需要读取任何配置。
    - **完整规范化**：格式规范化 + 应用 `categories.json` 别名。用于历史生成、**查表结果**、**所有分类器的输出**、评估时的标准答案，之后再与 `categories.json` 校验。这样改了类别名或别名之后，旧的历史和旧的 ONNX 模型也能对上。
-6. **历史查表**：`history.json` **按账户分开**，记录 账户 → 商户键 → 各类别（或转账账户）计数。训练和历史的账户来自 labeller 输出的 `Account` 列；线上来自 `/upload` 的 `account` 参数。`accounts.json` 正常但 `account` 缺失或不在其中时，跳过历史层并在处理汇总中警告；`accounts.json` 本身缺失或校验失败时，只跳过规则层，历史层仍按账户名查（同样警告）。多数占比 ≥ 阈值（初定 0.8，由评估调整）才采用。见过但占比不够的商户（例如同一家餐厅在公司账户里有时记 `Company cost`、有时记 `Dining/Eating Out`）作为待确认，附上占比最高的类别作为建议，不交给分类器：分类器学的是同一批数据，也分不清公私（2026-11-19 决定）。由 `build-history` 脚本从 labeller 输出生成：原子写入；遇到 `categories.json` 中不存在的类别时列出来。
+6. **历史查表**：`history.json` **按账户分开**，记录 账户 → 商户键 → 各类别（或转账账户）计数。训练和历史的账户来自 labeller 输出的 `Account` 列；线上来自 `/upload` 的 `account` 参数。`accounts.json` 正常但 `account` 缺失或不在其中时，跳过历史层和规则层并在处理汇总中警告；`accounts.json` 本身缺失或校验失败时，只跳过规则层，历史层仍按账户名查（同样警告）。多数占比 ≥ 阈值（初定 0.8，由评估调整）才采用。见过但占比不够的商户（例如同一家餐厅在公司账户里有时记 `Company cost`、有时记 `Dining/Eating Out`）作为待确认，附上占比最高的类别作为建议，不交给分类器：分类器学的是同一批数据，也分不清公私（2026-11-19 决定）。由 `build-history` 脚本从 labeller 输出生成：原子写入；遇到 `categories.json` 中不存在的类别时列出来。
 7. **分类器接口**：`Classifier` 接口，实现 `OllamaClassifier` 和 `OnnxClassifier`；调用方只依赖接口。`OLLAMA_URL`、`OLLAMA_MODEL` 来自环境变量，未配置时只用 ONNX。
 8. **Ollama 调用**：
    - `/api/chat`，用 JSON schema 约束输出 `{ category, confident }`，`temperature: 0`，关闭思考模式。
@@ -205,7 +205,7 @@ flowchart LR
   - `src/pipeline/`：分层编排、`source` 字段
   - `src/money-wiz/`：CSV 生成（现 `money-wiz-file-generator.ts` 移入）
   - `src/eval/`：评估脚本
-  - 依赖方向：`pipeline` → `classifiers` / `history` / `config`；这三者互不引用，都可以依赖 core；`index.ts`（HTTP）只依赖 core 的 `parsers`、`pipeline`、`money-wiz`。
+  - 依赖方向：`pipeline` → `account-rules` / `classifiers` / `history` / `config`；`account-rules` 可以依赖 `config`（账户类型和 identifier 的比较方式），其余互不引用（`history/cli.ts` 是命令行入口，可以读 `config`）；都可以依赖 core 和 `files`；`index.ts`（HTTP）只依赖 core 的 `parsers`、`pipeline`、`money-wiz`，以及 `files`（`DATA_DIR` / `CONFIG_DIR` 的默认路径）。
 - **纯函数为主**：规范化、规则匹配、查表、CSV 生成都是纯函数；读文件、HTTP、ONNX 推理放在边缘。函数只接收用到的参数（例如 `Pick<Config, 'accounts'>`）。
 - **预期内的错误是返回值**：配置校验失败、Ollama 超时、输出非法等返回 `{ ok: false, error }`，不抛异常；只有编程错误才抛。
 - **不修改输入**：用 `map` / `filter`，排序前先复制。
@@ -370,7 +370,7 @@ flowchart LR
 
 实现细节（2026-11-19，计划未规定的部分）：
 
-- **目录**：`src/config/` 读取并校验 `accounts.json`、`categories.json`、`history.json`，返回每个文件的状态；`src/account-rules/` 是转账规则匹配（纯函数）；`src/history/` 负责历史的生成和查表；`src/classifiers/` 放 `Classifier` 接口和 ONNX 实现（阶段 4 在这里加 Ollama）；`src/pipeline/` 负责分层编排。`DATA_DIR` / `CONFIG_DIR` 的默认路径和原子写入从 `src/eval/` 移到包内共用的位置。命令行入口（`src/**/cli.ts`）不进生产构建。
+- **目录**：`src/config/` 读取并校验 `accounts.json`、`categories.json`；`history.json` 的格式、读取和校验在 `src/history/`；每个文件返回状态（已加载 / 缺失 / 校验失败）；`src/account-rules/` 是转账规则匹配（纯函数）；`src/history/` 负责历史的生成和查表；`src/classifiers/` 放 `Classifier` 接口和 ONNX 实现（阶段 4 在这里加 Ollama）；`src/pipeline/` 负责分层编排。`DATA_DIR` / `CONFIG_DIR` 的默认路径和原子写入从 `src/eval/` 移到包内共用的位置。命令行入口（`src/**/cli.ts`）不进生产构建。
 - **`accounts.json` 校验**：顶层只有 `accounts`；`moneyWizName` 非空且不重复；`bank` 可选，必须是 `asb` / `anz` / `kiwibank`；`accountNumber` 可选（阶段 2b 要求上传账户必须填）；`identifiers` 可选，每个去掉空格和 `-` 后至少 4 个字符，去掉空格和 `-`、不区分大小写后各账户之间不重复；`notes` 可选；不认识的字段算校验失败，以免拼错的字段被静默忽略。报错只写账户名和原因，不写 identifier 的值（可能是账号）。
 - **初版 `config/accounts.json`** 由我生成：17 个账户，名称和账本一致；11 个上传账户填 `bank`，`notes` 按待定问题 6 的答案填；`identifiers` 和 `accountNumber` 留空，由你填。另提交一份虚构的 `config/accounts.example.json`。
 - **identifiers 参考文件**：由一次性脚本生成到 `agent-context/transfer-texts.csv`，按对方账户列出 labelled 数据里转账行的 Payee、Memo 和出现次数。只写文件，不在终端或对话里显示内容。这个脚本不进仓库；文件里可能有账号，identifiers 填完后删除。
@@ -381,38 +381,41 @@ flowchart LR
 - **`history.json`**：`{ "version": 1, "accounts": { 账户: { 商户键: { "categories": { 类别: 次数 }, "transfers": { 对方账户: 次数 } } } } }`。版本号不认识时按“校验失败”处理。只收有类别或转账对象的行；商户键为空的行跳过。
 - **`build-history`**：读取 `data/labelled/*.csv` 和 `config/categories.json`，原子写入 `data/history.json`，打印账户数、商户键数、行数。类别经完整规范化；有不在 `categories.json` 里的类别时全部列出，并且不写文件，旧的历史保持不变。`refresh-history`（根目录命令）依次运行 labeller 和 `build-history`；labeller 有账户失败时就停下，不用旧的 labelled 文件生成历史。
 - **查表**：某商户键的总次数 = 各类别次数 + 各转账次数。
-  - 占比最高的转账对象 ≥ 阈值 → 转账（`history`）；
-  - 否则，占比最高的类别 ≥ 阈值 → 该类别（`history`）。查表时重新做完整规范化并校验，这样之后改了别名也能对上；规范化后不在 `categories.json` 里的 → 待确认，附建议；
+  - 占比最高的转账对象 ≥ 阈值 → 转账（`history`）。两个例外作为待确认，建议这个账户（2026-11-22 决定）：这个对象只出现过 1 次（转账错了等于把钱记到别的账户，比分错类别严重）；`accounts.json` 已加载但其中没有这个账户（例如 MoneyWiz 里改过账户名，旧历史还是旧名字）；
+  - 否则，占比最高的类别 ≥ 阈值 → 该类别（`history`）。查表时重新做完整规范化并校验，这样之后改了别名也能对上；规范化后不在 `categories.json` 里的 → 待确认，附建议。Tran Type 在“只会是转账”的列表里时，不采用历史的类别，作为待确认（原因“可能是转账”），附历史的建议（2026-11-22 决定）；
   - 否则，转账占多数但对方账户不一致 → 待确认，列出候选账户；
   - 其余见过的商户 → 待确认，建议占比最高的类别并写明占比；
   - 没见过 → 交给第 3 层。
   
-  起步时最少样本数为 1，也就是只见过一次也采用；评估会报告这一类的准确率，需要的话再提高。商户键为空的交易（例如 Payee 全是数字）当作没见过。
+  类别的最少样本数为 1，也就是只见过一次也采用；评估会报告这一类的准确率，需要的话再提高。转账至少 2 次（见上）。商户键为空的交易（例如 Payee 全是数字）当作没见过。
 - **只会是转账的 Tran Type**：规则和历史都没认出、但 Tran Type 在每家银行的固定列表里的交易，不交给 ONNX，作为待确认（原因“可能是转账”）。ONNX 的类别里没有转账，交给它一定会被分成消费。列表写成代码常量，注明来源（2026-11-19 按 labelled 数据统计，只统计有标签的行）：ANZ `Transfer`（转账 44 / 消费 0）、ASB `TFR OUT`（55 / 0）、Kiwibank `CREDIT TRANSFER`（23 / 0）。其余类型转账和消费混在一起（如 ASB `TFR IN` 139 / 35），不放进列表。
 - **ONNX 层**：一批交易调用一次；概率低于阈值，或类别规范化后不在 `categories.json` 里 → 待确认，附建议和概率。
 - **流水线结果**：每笔交易得到其中一种：
   - 类别，来源为 `history` 或 `onnx`；
   - 转账，来源为 `account-rule` 或 `history`；
-  - 待确认，带原因和可选的建议。原因包括：规则命中多个账户、历史不一致、历史中转账对象不一致、可能是转账（Tran Type）、ONNX 置信度低、类别不合法、分类器失败。
+  - 待确认，带原因和可选的建议。原因包括：规则命中多个账户、历史不一致、历史中转账对象不一致、历史转账只见过一次、历史转账对象不在 `accounts.json` 里、可能是转账（Tran Type）、ONNX 置信度低、类别不合法、分类器失败。
   
   `Description` 文字的格式是阶段 3 的事。
 - **缺失或损坏时降级**：
   - `accounts.json` 缺失或校验失败 → 跳过规则层，历史层仍按账户名查；
-  - `accounts.json` 存在但交易所在账户不在其中 → 跳过历史层（设计决定 6）；
-  - `history.json` 缺失 → 跳过历史层；
-  - `categories.json` 缺失 → 无法校验类别，所有类别结果都改为待确认，附建议；
+  - `accounts.json` 存在但交易所在账户不在其中 → 跳过历史层（设计决定 6）和规则层（不知道该跳过哪个账户自己的 identifiers，可能认成转给自己；2026-11-22 决定）；
+  - `history.json` 缺失或校验失败（含版本号不认识）→ 跳过历史层；
+  - `categories.json` 缺失或校验失败 → 无法校验类别，所有类别结果都改为待确认，附建议；
   - ONNX 加载或推断失败 → 交给它的交易全部待确认。
   
   每种情况都在流水线结果里返回一条警告，不含内容。categorizer 启动时打印这三个文件的状态，只写“已加载（N 个账户）/ 缺失 / 校验失败”。本阶段 `/upload` 不变，只多了这条启动日志。
-- **阈值**：写成代码常量，由评估确定后提交，不放进配置文件，因为很少改。`eval-all` 额外打印一张阈值扫描表：查表阈值 0.6 / 0.7 / 0.8 / 0.9 / 1.0，ONNX 阈值 0 / 0.3 / 0.5 / 0.7 / 0.9，每种取值下的覆盖率和准确率。每档同时列出转账误判数（历史层把消费判成转账、把转账判成消费的笔数）。查表阈值取“历史层准确率 ≥ 90%”里最低的一档，覆盖面最大；ONNX 阈值是待确认数量和准确率之间的取舍，我给建议，由你定。数据太少，没有单独的验证集，阈值就在时间切分的测试集上选，所以报告的准确率偏乐观；默认值（查表 0.8）的结果也一并报告用来比较，阶段 2b 补齐数据后用当时最新两个月复核。
+- **阈值**：写成代码常量，由评估确定后提交，不放进配置文件，因为很少改。`eval-all` 额外打印一张阈值扫描表：查表阈值 0.6 / 0.7 / 0.8 / 0.9 / 1.0，ONNX 阈值 0 / 0.3 / 0.5 / 0.7 / 0.9，每种取值下的覆盖率和准确率。每档同时列出转账误判数（历史层把消费判成转账、把转账判成消费的笔数）。查表阈值取“历史层准确率 ≥ 90% 且转账误判为 0”里最低的一档，覆盖面最大；没有一档满足时保留 0.8 并报告；ONNX 阈值是待确认数量和准确率之间的取舍，我给建议，由你定。数据太少，没有单独的验证集，阈值就在时间切分的测试集上选，所以报告的准确率偏乐观；默认值（查表 0.8）的结果也一并报告用来比较，阶段 2b 补齐数据后用当时最新两个月复核。
   - 结论（2026-11-22，identifiers 填好后的评估）：查表阈值 **0.6**（ASB 历史层 108 行、准确率 91.7%；0.8 时 92 行、92.4%；ANZ、Kiwibank 每档都是 100%）。ONNX 阈值 **0.5**（商户分组切分：ASB 直接分类 41%、准确率 80.7%，ANZ 68%、93.9%，Kiwibank 100%、89.2%），由你选定。
 - **评估**：
   - 时间切分跑完整流水线：规则用真实的 `config/accounts.json`；历史只用训练集构建；ONNX 用训练集训练。规则由你按全部数据填写，可能看到了测试期的文本；规则本来就是你的知识，这一点接受。
   - 报告增加：各来源的覆盖率和准确率、按原因统计的待确认数、转到错误账户的转账数、被误判为转账的消费行数。
   - 商户分组切分加上 ONNX 阈值，报告待确认比例。
-- **`train-production`**：每家银行用全部有标签的行，类别经完整规范化，转账行不参与训练。训练集写到 `data/eval/production/<bank>/train.csv`，再在 Docker 里训练，categorizer 的 `models/` 以可写方式挂载，直接输出到那里。某家银行训练失败时，它的旧模型保留不动。完成后提示重启 categorizer（模型按路径缓存）。新模型是否提交由你决定。
+- **`train-production`**：每家银行用全部有标签的行，类别经完整规范化，转账行不参与训练。训练集写到 `data/eval/production/<bank>/train.csv`，再在 Docker 里训练到 `data/eval/production/<bank>/model/`，两个文件都生成后才逐个原子复制进 categorizer 的 `models/`（训练中途失败不会留下半套模型）。某家银行训练失败时，它的旧模型保留不动。完成后提示重启 categorizer（模型按路径缓存）。新模型是否提交由你决定。
 
 **验收标准**（时间切分）
+
+结果（2026-11-22，阈值查表 0.6、ONNX 0.5，测试期 2026/09/06 之后）：转账识别 39/39；只会是转账的 Tran Type 被分为消费 0；其余转账被分为消费 0；消费被误判为转账 0；历史层准确率 ASB 91.7%（108 行）、ANZ 100%（27 行）、Kiwibank 100%（12 行）；总体准确率 ASB 74.1%（基线 67.2%）、ANZ 91.7%（75.0%）、Kiwibank 100%（57.1%）。
+
 
 - 转账识别准确率 ≥ 95%；Tran Type 只会是转账的交易被误分为消费类别的笔数为 0，其余转账被误分为消费的笔数如实报告；消费被误判为转账（规则或历史）的笔数为 0。
 - 历史层准确率 ≥ 90%（阈值在同一测试集上选出，见实现细节）；总体准确率（待确认计为错误）高于阶段 1b 基线。
