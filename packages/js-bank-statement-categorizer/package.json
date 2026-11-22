@@ -18,6 +18,10 @@
     "eval": "ts-node src/eval/cli.ts",
     "preeval-all": "yarn workspace js-bank-statement-core build",
     "eval-all": "ts-node src/eval/cli.ts all",
+    "pretrain-production": "yarn workspace js-bank-statement-core build",
+    "train-production": "ts-node src/eval/cli.ts production",
+    "prebuild-history": "yarn workspace js-bank-statement-core build",
+    "build-history": "ts-node src/history/cli.ts",
     "test": "jest"
   },
   "jest": {

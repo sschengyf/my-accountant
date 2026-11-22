@@ -19,6 +19,7 @@ export function labelledCsv(
       Account: account,
       Category: label.category,
       Transfers: label.transfers,
+      'Counterparty Account': tx.counterpartyAccount ?? '',
     };
   });
   return formatLabelled(rows);

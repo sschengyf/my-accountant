@@ -1,0 +1,22 @@
+{
+  "accounts": [
+    {
+      "moneyWizName": "Mock Company",
+      "bank": "asb",
+      "accountNumber": "12-3456-0000001-00",
+      "notes": "Company account, also used for some personal spending.",
+      "identifiers": ["12-3456-0000001-00"]
+    },
+    {
+      "moneyWizName": "Mock Everyday",
+      "bank": "kiwibank",
+      "accountNumber": "38-0000-0000002-00",
+      "notes": "Personal account.",
+      "identifiers": ["38-0000-0000002-00", "mock everyday transfer"]
+    },
+    {
+      "moneyWizName": "Mock Broker",
+      "identifiers": ["mock broker deposit"]
+    }
+  ]
+}

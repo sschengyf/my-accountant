@@ -28,7 +28,7 @@ Statement rows are matched to the ledger rows of the same account; each ledger r
 
 A MoneyWiz row with an unreadable date or amount fails only its own account. Errors and summaries never print payees, amounts or statement file names (ANZ and Kiwibank names start with the account number).
 
-The output has the statement columns plus `Account`, `Category` (formatted with `>` between levels) and `Transfers` (the other account of a transfer). Unmatched rows keep both empty. Interest rows are expected to stay unmatched (interest was never recorded in MoneyWiz) and are counted separately in the summary; the count is a text search for "interest", so a merchant with that word in its name is counted too.
+The output has the statement columns plus `Account`, `Category` (formatted with `>` between levels), `Transfers` (the other account of a transfer) and `Counterparty Account` (the other party's account number when the bank gives one, Kiwibank only; part of the categorizer's merchant key). Unmatched rows keep `Category` and `Transfers` empty. Interest rows are expected to stay unmatched (interest was never recorded in MoneyWiz) and are counted separately in the summary; the count is a text search for "interest", so a merchant with that word in its name is counted too.
 
 The labelled files hold Payee and Memo text written partly by other parties. Fields are not escaped for spreadsheets, so a value starting with `=` could run as a formula if a file is opened in Excel or Numbers; read them as data rather than opening them in a spreadsheet.
 

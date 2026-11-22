@@ -86,7 +86,7 @@ Bank statement CSV (ASB / ANZ / Kiwibank)
 
 ### js-bank-statement-core
 
-Shared, I/O-free code used by the labeller and the categorizer: the `Transaction` type with amount (`amountToCents`) and date (`daysBetween`) helpers, CSV reading and writing (`parseCsv`, `readRecords`, `formatCsv`), one CSV statement parser per bank (`STATEMENT_PARSERS`, `isBank`), category normalisation and `categories.json` validation (`formatCategory`, `normalizeCategory`, `parseCategoriesConfig`), the merchant key (`payeeKey`) and the labelled CSV format (`LABELLED_COLUMNS`, `formatLabelled`, `parseLabelled`). Parsers take CSV text and return `{ ok: true, transactions } | { ok: false, error }`. CSV is read with core's own RFC 4180 parser (every field as text, trimmed); dates are normalised to `YYYY/MM/DD`. Statements are CSV only; xlsx is rejected.
+Shared, I/O-free code used by the labeller and the categorizer: the `Transaction` type with amount (`amountToCents`) and date (`daysBetween`) helpers, CSV reading and writing (`parseCsv`, `readRecords`, `formatCsv`), one CSV statement parser per bank (`STATEMENT_PARSERS`, `isBank`), category normalisation and `categories.json` validation (`formatCategory`, `normalizeCategory`, `parseCategoriesConfig`), the merchant key (`merchantKey`: `payeeKey` plus the counterparty account's digits, `accountDigits`) and the labelled CSV format (`LABELLED_COLUMNS`, `formatLabelled`, `parseLabelled`, `labelledTransaction`, `labelledMerchantKey`). Parsers take CSV text and return `{ ok: true, transactions } | { ok: false, error }`. CSV is read with core's own RFC 4180 parser (every field as text, trimmed); dates are normalised to `YYYY/MM/DD`. Statements are CSV only; xlsx is rejected.
 
 ### js-bank-statement-categorizer
 

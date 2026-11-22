@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-// Same as the labeller's: core stays free of I/O, so each CLI keeps its own copy.
+// Same as the labeller's: core stays free of I/O, so each package keeps its own copy.
 export function writeFileAtomic(file: string, content: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;

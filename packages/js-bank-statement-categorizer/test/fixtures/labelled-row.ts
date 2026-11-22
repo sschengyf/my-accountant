@@ -10,5 +10,6 @@ export const labelledRow = (overrides: Partial<LabelledRow> = {}): LabelledRow =
   Account: 'Mock Account',
   Category: 'Groceries',
   Transfers: '',
+  'Counterparty Account': '',
   ...overrides,
 });

@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import cors from 'cors';
 import { categorizeStatementData } from './categorizer';
+import { configDirFrom, dataDirFrom } from './files';
+import { loadSources, sourceStatus } from './pipeline';
 import { generateMoneyWizCSV } from './money-wiz-file-generator';
 import { isBank, STATEMENT_PARSERS } from 'js-bank-statement-core';
 
@@ -59,4 +61,10 @@ app.get('/health', (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`Server running on port: ${PORT}`);
+  // The pipeline is not used by /upload yet (stage 3); this shows what it would load.
+  const sources = loadSources(
+    configDirFrom(process.env.CONFIG_DIR),
+    dataDirFrom(process.env.DATA_DIR),
+  );
+  sourceStatus(sources).forEach((line) => console.log(line));
 });

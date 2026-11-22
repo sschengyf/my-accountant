@@ -1,4 +1,4 @@
-import { payeeKey } from 'js-bank-statement-core';
+import { labelledMerchantKey } from 'js-bank-statement-core';
 import { labelledRow } from '../../test/fixtures/labelled-row';
 import { splitByMerchant, testMerchants } from './merchant-split';
 
@@ -12,8 +12,8 @@ describe('merchant split', () => {
     expect(keys.size).toBe(5); // 20 merchants once digits are removed
     const { train, test } = splitByMerchant(rows, keys);
     expect(train.length + test.length).toBe(40);
-    const trainKeys = new Set(train.map((row) => payeeKey(row.Payee)));
-    expect(test.some((row) => trainKeys.has(payeeKey(row.Payee)))).toBe(false);
+    const trainKeys = new Set(train.map(labelledMerchantKey));
+    expect(test.some((row) => trainKeys.has(labelledMerchantKey(row)))).toBe(false);
     expect(test).toHaveLength(10);
   });
 

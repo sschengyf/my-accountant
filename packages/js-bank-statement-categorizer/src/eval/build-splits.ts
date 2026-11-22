@@ -1,17 +1,15 @@
-import { CategoriesConfig, LabelledRow, payeeKey } from 'js-bank-statement-core';
+import { CategoriesConfig, labelledMerchantKey } from 'js-bank-statement-core';
+import { BankFile, isTransfer, Sample, toSamples } from '../samples';
 import {
   MERCHANT_SEED,
   MERCHANT_TEST_SHARE,
   splitByMerchant,
   testMerchants,
 } from './merchant-split';
-import { isTransfer, Sample, toSamples } from './sample';
 import { Split, splitAtCutoff, timeCutoff } from './time-split';
 
 export type SplitName = 'time' | 'merchant';
 export const SPLIT_NAMES: SplitName[] = ['time', 'merchant'];
-
-export type BankFile = { bank: string; rows: LabelledRow[] };
 
 // What evaluation reports alongside its numbers.
 export type SplitInfo = {
@@ -44,7 +42,7 @@ export function buildSplits(
   const cutoff = timeCutoff(all);
   const spending = (samples: Sample[]) => samples.filter((sample) => !isTransfer(sample));
   const merchantKeys = testMerchants(spending(all));
-  const merchants = new Set(spending(all).map((sample) => payeeKey(sample.Payee))).size;
+  const merchants = new Set(spending(all).map(labelledMerchantKey)).size;
 
   const banks = [...byBank.keys()].sort();
   const splits = banks.flatMap((bank): BankSplit[] => [

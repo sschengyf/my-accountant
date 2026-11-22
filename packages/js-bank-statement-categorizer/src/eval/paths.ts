@@ -1,23 +1,14 @@
 import path from 'path';
 import { SplitName } from './build-splits';
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
-
-export const dataDirFrom = (dataDirEnv: string | undefined) =>
-  dataDirEnv ? path.resolve(dataDirEnv) : path.join(REPO_ROOT, 'data');
-
-export const configDirFrom = (configDirEnv: string | undefined) =>
-  configDirEnv ? path.resolve(configDirEnv) : path.join(REPO_ROOT, 'config');
-
-export const modellerDir = path.join(REPO_ROOT, 'packages', 'transaction-modeller');
-
-export const labelledDir = (dataDir: string) => path.join(dataDir, 'labelled');
-export const categoriesPath = (configDir: string) => path.join(configDir, 'categories.json');
-
 export const evalDir = (dataDir: string) => path.join(dataDir, 'eval');
 export const splitInfoPath = (dataDir: string) => path.join(evalDir(dataDir), 'splits.json');
 export const reportPath = (dataDir: string) => path.join(evalDir(dataDir), 'report.json');
 export const splitDir = (dataDir: string, split: SplitName) => path.join(evalDir(dataDir), split);
+
+// Training data for the production models (train-production).
+export const PRODUCTION_DIR = 'production';
+export const productionTrainFile = (bank: string) => path.join(PRODUCTION_DIR, bank, 'train.csv');
 
 // Relative to the eval directory, so the same path works inside the training container.
 export const bankDir = (split: SplitName, bank: string) => path.join(split, bank);

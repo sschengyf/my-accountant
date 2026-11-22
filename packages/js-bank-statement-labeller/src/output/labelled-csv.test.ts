@@ -19,19 +19,29 @@ const matches: Match[] = [
 ];
 const transactions = [
   tx('Mock Store'),
-  tx('Mock Transfer'),
+  { ...tx('Mock Transfer'), counterpartyAccount: '00-0000-0000000-01' },
   tx('Mock Shop'),
   tx('Mock Cafe'),
   tx('', '0.42', 'INTEREST'),
 ];
 
 describe('labelledCsv', () => {
-  it('writes one row per transaction with Account, Category and Transfers', () => {
+  it('writes one row per transaction with Account, Category, Transfers and Counterparty Account', () => {
     const csv = labelledCsv(transactions, matches, 'Mock Account');
     expect(csv.startsWith('﻿')).toBe(true);
     const parsed = parseCsv(csv);
     expect(parsed.ok && parsed.rows.slice(0, 3)).toEqual([
-      ['Date', 'Amount', 'Payee', 'Memo', 'Tran Type', 'Account', 'Category', 'Transfers'],
+      [
+        'Date',
+        'Amount',
+        'Payee',
+        'Memo',
+        'Tran Type',
+        'Account',
+        'Category',
+        'Transfers',
+        'Counterparty Account',
+      ],
       [
         '2026/11/10',
         '-1.00',
@@ -41,9 +51,20 @@ describe('labelledCsv', () => {
         'Mock Account',
         'Food & Dining > Groceries',
         '',
+        '',
       ],
-      ['2026/11/10', '-1.00', 'Mock Transfer', 'Ref, 1', 'EFTPOS', 'Mock Account', '', 'ANZ go'],
+      [
+        '2026/11/10',
+        '-1.00',
+        'Mock Transfer',
+        'Ref, 1',
+        'EFTPOS',
+        'Mock Account',
+        '',
+        'ANZ go',
+        '00-0000-0000000-01',
+      ],
     ]);
-    expect(parsed.ok && parsed.rows[3].slice(5)).toEqual(['Mock Account', '', '']);
+    expect(parsed.ok && parsed.rows[3].slice(5)).toEqual(['Mock Account', '', '', '']);
   });
 });

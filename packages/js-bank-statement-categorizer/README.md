@@ -23,7 +23,7 @@ yarn workspace js-bank-statement-categorizer eval <split|train|evaluate>
 
 - **split** writes `DATA_DIR/eval/<time|merchant>/<bank>/{train,test}.csv` and `eval/splits.json`, removing earlier splits and models:
   - time split: rows after the latest labelled date minus 2 months are the test set (one cutoff for all banks);
-  - merchant split: 25% of merchants (payee keys, seed 42) and all their rows are the test set; spending rows only.
+  - merchant split: 25% of merchants (merchant keys, seed 42) and all their rows are the test set; spending rows only.
 
   Only rows with a category or transfer account are used. Categories are normalised with the aliases; one missing from `categories.json` stops the split and is listed.
 - **train** runs `packages/transaction-modeller/train.py` in the modeller container for each split and bank, writing `<bank>/model/`. A bank that fails to train is reported and the others go on. The container runs as uid 1000: fine with Docker Desktop; on a Linux host with another uid, make `data/eval` writable by uid 1000.

@@ -1,4 +1,4 @@
-import { payeeKey } from 'js-bank-statement-core';
+import { LabelledRow, labelledMerchantKey } from 'js-bank-statement-core';
 import { Split } from './time-split';
 
 export const MERCHANT_SEED = 42;
@@ -25,21 +25,20 @@ function shuffled<T>(items: T[], random: () => number): T[] {
   return copy;
 }
 
-// Picks a share of merchants (payee keys) for the test set.
+type Keyed = Pick<LabelledRow, 'Payee' | 'Counterparty Account'>;
+
+// Picks a share of merchants (merchant keys) for the test set.
 export function testMerchants(
-  samples: { Payee: string }[],
+  samples: Keyed[],
   seed = MERCHANT_SEED,
   testShare = MERCHANT_TEST_SHARE,
 ): Set<string> {
-  const keys = [...new Set(samples.map((sample) => payeeKey(sample.Payee)))].sort();
+  const keys = [...new Set(samples.map(labelledMerchantKey))].sort();
   return new Set(shuffled(keys, seededRandom(seed)).slice(0, Math.round(keys.length * testShare)));
 }
 
 // All rows of a test merchant go to the test set, so no merchant is in both sets.
-export function splitByMerchant<T extends { Payee: string }>(
-  samples: T[],
-  testKeys: Set<string>,
-): Split<T> {
-  const inTest = (sample: T) => testKeys.has(payeeKey(sample.Payee));
+export function splitByMerchant<T extends Keyed>(samples: T[], testKeys: Set<string>): Split<T> {
+  const inTest = (sample: T) => testKeys.has(labelledMerchantKey(sample));
   return { train: samples.filter((sample) => !inTest(sample)), test: samples.filter(inTest) };
 }

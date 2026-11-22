@@ -1,4 +1,6 @@
 import { formatCsv, readRecords } from '../csv';
+import { merchantKey } from '../payee';
+import { Transaction } from '../transaction';
 
 // The labelled CSV that the labeller writes and that evaluation and training read.
 export const LABELLED_COLUMNS = [
@@ -10,6 +12,7 @@ export const LABELLED_COLUMNS = [
   'Account',
   'Category',
   'Transfers',
+  'Counterparty Account', // empty when the bank gives none
 ] as const;
 
 export type LabelledRow = Record<(typeof LABELLED_COLUMNS)[number], string>;
@@ -31,3 +34,16 @@ export function parseLabelled(text: string): LabelledResult {
   );
   return { ok: true, rows };
 }
+
+// The statement transaction a labelled row was written from.
+export const labelledTransaction = (row: LabelledRow): Transaction => ({
+  Date: row.Date,
+  'Tran Type': row['Tran Type'],
+  Payee: row.Payee,
+  Memo: row.Memo,
+  Amount: row.Amount,
+  ...(row['Counterparty Account'] ? { counterpartyAccount: row['Counterparty Account'] } : {}),
+});
+
+export const labelledMerchantKey = (row: Pick<LabelledRow, 'Payee' | 'Counterparty Account'>) =>
+  merchantKey({ Payee: row.Payee, counterpartyAccount: row['Counterparty Account'] });

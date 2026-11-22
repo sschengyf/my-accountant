@@ -85,6 +85,7 @@ Why the assignment in pass 2: with rows R1 (candidates L1, L2) and R2 (candidate
 | Account                              | the MoneyWiz account name                      |
 | Category                             | the matched ledger row, levels joined with `>` |
 | Transfers                            | the other account of a matched transfer        |
+| Counterparty Account                 | the statement (Kiwibank only, else empty)      |
 
 The printed summary per account:
 

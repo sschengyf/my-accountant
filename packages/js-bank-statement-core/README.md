@@ -14,7 +14,7 @@ if (isBank(bank)) {
 }
 ```
 
-Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` and `daysBetween` (amounts and calendar dates), `formatCategory` / `normalizeCategory` / `parseCategoriesConfig` (categories), `payeeKey` (merchant key) and `LABELLED_COLUMNS` / `formatLabelled` / `parseLabelled` (the labelled CSV the labeller writes and evaluation reads).
+Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` and `daysBetween` (amounts and calendar dates), `formatCategory` / `normalizeCategory` / `parseCategoriesConfig` (categories), `merchantKey` / `payeeKey` / `accountDigits` (merchant key) and `LABELLED_COLUMNS` / `formatLabelled` / `parseLabelled` / `labelledTransaction` / `labelledMerchantKey` (the labelled CSV the labeller writes and evaluation reads).
 
 ## Parsing rules
 
@@ -34,6 +34,7 @@ Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` a
 - `normalizeCategory(category, aliases)`: formats, then maps an old label to its current one (one step, no chains).
 - `parseCategoriesConfig(json)`: validates `config/categories.json` (`{ categories: [{ name, description? }], aliases: { old: current } }`): names unique, alias targets exist, no alias shadows a category.
 - `payeeKey`: lower case, digits and `*#` removed, single spaces.
+- `merchantKey`: the payee key, then the counterparty account's digits when the transaction has one (Kiwibank), so one payee name used for mortgage payments and for transfers gives different keys. `accountDigits` keeps only the digits of an account number, so dashes do not matter.
 
 ## Commands
 

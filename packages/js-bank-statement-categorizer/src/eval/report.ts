@@ -1,15 +1,26 @@
+import { Thresholds } from '../pipeline';
 import { SplitInfo } from './build-splits';
 import { MerchantMetrics, TimeMetrics } from './metrics';
+import { SweepRow } from './sweep';
 
 export type BankResult<M> =
-  | { ok: true; accounts: Record<string, M>; rows: number; milliseconds: number }
+  | {
+      ok: true;
+      accounts: Record<string, M>;
+      rows: number;
+      milliseconds: number; // ONNX inference over all test rows
+      warnings: string[];
+    }
   | { ok: false; error: string };
 
 // data/eval/report.json. Counts, account and category names only: no payees or amounts.
 export type EvalReport = {
   info: SplitInfo;
+  thresholds: Thresholds;
   time: Record<string, BankResult<TimeMetrics>>;
   merchant: Record<string, BankResult<MerchantMetrics>>;
+  // History thresholds on the time split; ONNX thresholds on the merchant split.
+  sweep: { history: Record<string, SweepRow[]>; onnx: Record<string, SweepRow[]> };
 };
 
 const pct = (n: number, d: number) => (d === 0 ? '-' : `${((100 * n) / d).toFixed(1)}%`);
@@ -24,33 +35,82 @@ const table = (rows: string[][]) => {
   );
 };
 
+const indent = (lines: string[]) => lines.map((line) => `  ${line}`);
+
 function bankLines<M>(
   banks: Record<string, BankResult<M>>,
   header: string[],
   cells: (metrics: M) => string[],
+  details: (metrics: M) => string[] = () => [],
 ): string[] {
   return Object.entries(banks).flatMap(([bank, result]) => {
     if (!result.ok) return [`${bank}: failed: ${result.error}`];
     const perRow = result.rows === 0 ? 0 : result.milliseconds / result.rows;
+    const accounts = Object.entries(result.accounts);
     return [
-      `${bank}: ${result.rows} test rows in ${Math.round(result.milliseconds)} ms (${perRow.toFixed(1)} ms/row)`,
-      ...table([
-        header,
-        ...Object.entries(result.accounts).map(([account, m]) => [account, ...cells(m)]),
-      ]).map((line) => `  ${line}`),
+      `${bank}: ${result.rows} test rows, ONNX ${Math.round(result.milliseconds)} ms (${perRow.toFixed(1)} ms/row)`,
+      ...result.warnings.map((warning) => `  warning: ${warning}`),
+      ...indent(table([header, ...accounts.map(([account, m]) => [account, ...cells(m)])])),
+      ...accounts.flatMap(([account, m]) => details(m).map((line) => `  ${account}: ${line}`)),
     ];
   });
 }
 
-const sources = (m: TimeMetrics) =>
-  Object.entries(m.sources)
-    .map(([source, n]) => `${source} ${n}`)
+const listCounts = (counts: Partial<Record<string, number>>) =>
+  Object.entries(counts)
+    .map(([key, n]) => `${key} ${n}`)
     .join(', ');
 
-export function formatReport(report: EvalReport): string {
-  const { info } = report;
+const sourceLine = (m: TimeMetrics) =>
+  Object.entries(m.sources)
+    .map(([source, t]) =>
+      source === 'review'
+        ? `review ${t!.rows}`
+        : `${source} ${t!.rows} (${pct(t!.correct, t!.rows)})`,
+    )
+    .join(', ');
+
+const timeDetails = (m: TimeMetrics) => [
+  `sources: ${sourceLine(m)}`,
+  ...(m.review > 0 ? [`review: ${listCounts(m.reviewReasons)}`] : []),
+  ...(m.historySingleRow.rows > 0
+    ? [
+        `history from a single row: ${m.historySingleRow.rows} (${pct(m.historySingleRow.correct, m.historySingleRow.rows)})`,
+      ]
+    : []),
+];
+
+function sweepLines(title: string, banks: Record<string, SweepRow[]>, current: number): string[] {
   return [
-    `Time split: test rows after ${info.cutoff}`,
+    title,
+    ...Object.entries(banks).flatMap(([bank, rows]) =>
+      rows.length === 0
+        ? []
+        : [
+            `${bank}:`,
+            ...indent(
+              table([
+                ['threshold', 'answered', 'accuracy', 'review', 'transfer errors'],
+                ...rows.map((r) => [
+                  `${r.threshold}${r.threshold === current ? ' *' : ''}`,
+                  `${r.answered}/${r.rows} (${pct(r.answered, r.rows)})`,
+                  pct(r.correct, r.answered),
+                  String(r.review),
+                  String(r.transferErrors),
+                ]),
+              ]),
+            ),
+          ],
+    ),
+  ];
+}
+
+export function formatReport(report: EvalReport): string {
+  const { info, thresholds } = report;
+  return [
+    `Thresholds: history ${thresholds.history}, onnx ${thresholds.onnx}`,
+    '',
+    `Time split: test rows after ${info.cutoff} (review counts as wrong)`,
     ...bankLines(
       report.time,
       [
@@ -59,21 +119,22 @@ export function formatReport(report: EvalReport): string {
         'overall',
         'spending',
         'transfers ok',
+        'wrong account',
         'as spending',
         'wrongly transfer',
         'review',
-        'sources',
       ],
       (m) => [
         String(m.rows),
         pct(m.correct, m.rows),
         pct(m.spendingCorrect, m.spendingRows),
         `${m.transfersRecognised}/${m.transferRows}`,
-        String(m.transfersAsSpending),
+        String(m.transfersWrongAccount),
+        `${m.transfersAsSpending} (${m.transfersAsSpendingTransferOnly} transfer-only type)`,
         String(m.spendingAsTransfer),
         String(m.review),
-        sources(m),
       ],
+      timeDetails,
     ),
     '',
     `Merchant split: ${info.testMerchants} of ${info.merchants} merchants in the test set (seed ${info.seed})`,
@@ -82,5 +143,17 @@ export function formatReport(report: EvalReport): string {
       pct(m.correct, m.answered),
       pct(m.review, m.rows),
     ]),
+    '',
+    ...sweepLines(
+      'History threshold (time split; answered = rows decided by history):',
+      report.sweep.history,
+      thresholds.history,
+    ),
+    '',
+    ...sweepLines(
+      'ONNX threshold (merchant split; answered = rows not sent to review):',
+      report.sweep.onnx,
+      thresholds.onnx,
+    ),
   ].join('\n');
 }
