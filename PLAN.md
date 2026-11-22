@@ -361,6 +361,8 @@ flowchart LR
 
 ### 阶段 2a：账户规则 + 历史查表 + 待确认
 
+状态：已完成（2026-11-22，commits `6229361`、`fc50d55`、`f5d4287`）。
+
 1. `accounts.json` 加载、校验与转账识别（规则优先、历史兜底、冲突待确认）。`notes` 由我按待定问题 6 的答案起草（`ASB Functor Limited`：公司主账户，也用于部分个人消费；`ASB Budget`、`ASB Pool`、`ASB GST`：公司子账户；其余：个人账户），你修改；你为各转账对象填写 `identifiers`。
 2. `build-history` 脚本与按账户的查表层（查表结果经完整规范化与校验）；`refresh-history` 一条命令完成每月刷新。
 3. 分层流水线（暂时只有 ONNX 作为第 3 层，输出经完整规范化与校验）和 `source` 字段。**本阶段流水线只供评估脚本使用，`/upload` 保持原样**，到阶段 3 与新 CSV 格式一起切换。
