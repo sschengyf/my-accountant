@@ -1,6 +1,6 @@
 # Categorizer pipeline
 
-How the categorizer decides, for each bank statement row, whether it is a transfer, which category it has, or that you should review it, and which rows are output at all. Code is in `packages/js-bank-statement-categorizer/src/`. This describes stage 2b: the pipeline and the batch step are used by evaluation only; `/upload` still calls ONNX directly until stage 3.
+How the categorizer decides, for each bank statement row, whether it is a transfer, which category it has, or that you should review it, and which rows are output at all. Code is in `packages/js-bank-statement-categorizer/src/`. `POST /upload` and the `categorize` command run it through `src/categorize/`; evaluation runs the same pipeline and batch step.
 
 ## Data flow
 
@@ -22,13 +22,13 @@ flowchart LR
     categories[categories.json<br/>allowed categories, aliases]
   end
   subgraph pipeline [Batch: one or more statements]
-    stmt[Statement CSVs] --> identify[identifyStatement<br/>account number → account, bank] --> parse[core parser<br/>Payee, Memo, Tran Type,<br/>counterpartyAccount] --> classify[classifyTransactions<br/>per statement] --> transfers[decideTransfers<br/>across the batch]
+    stmt[Statement CSVs] --> identify[identifyStatement<br/>account number → account, bank] --> parse[core parser<br/>Payee, Memo, Tran Type,<br/>counterpartyAccount] --> merge[mergeByDay<br/>files of one account] --> classify[classifyTransactions<br/>per statement] --> transfers[decideTransfers<br/>across the batch]
   end
   accounts --> classify
   categories --> classify
   history --> classify
   models --> classify
-  transfers --> out[per row: output a category /<br/>transfer / review, or leave out]
+  transfers --> out[per row: output a category /<br/>transfer / review, or leave out] --> csv[MoneyWiz CSV<br/>+ X-Categorize-Summary]
 ```
 
 `refresh-history` runs the labeller and `build-history` in one command.
@@ -163,7 +163,15 @@ Every row gets one result:
 | transfer | `account-rule`, `history` or `pairing` | the other account                                |
 | review   | `review`                               | the reason, and a suggested category or accounts |
 
-How results become MoneyWiz CSV rows (`[Review]` descriptions) is stage 3; which rows are output is below.
+Which rows are output is below. In the MoneyWiz CSV (`src/money-wiz/`) a category fills `Category`, a transfer fills `Transfers` (outgoing side only), and a review row leaves both empty with a note in `Description`, so it can be found by searching `[Review]` in MoneyWiz:
+
+| Review row                             | `Description`                                                                                                                                                                             |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A category suggested                   | `[Review] Suggested: <category> (history 72%)` (or `onnx`)                                                                                                                                |
+| Outgoing, candidate accounts           | `[Review] Possible transfer -> A / B (change to transfer)`                                                                                                                                |
+| Incoming, candidate accounts           | `[Review] Possible transfer from A / B (delete if imported from A / B)`                                                                                                                   |
+| Transfer-only Tran Type, no candidates | `[Review] Possible transfer (change to transfer)`, incoming `[Review] Possible transfer from another account (delete if imported from it)`; a past category follows as `; Suggested: ...` |
+| Nothing to suggest                     | `[Review] No suggestion`                                                                                                                                                                  |
 
 ## Which statement is which account
 

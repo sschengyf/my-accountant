@@ -14,7 +14,7 @@ if (isBank(bank)) {
 }
 ```
 
-Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` and `daysBetween` (amounts and calendar dates), `formatCategory` / `normalizeCategory` / `parseCategoriesConfig` (categories), `merchantKey` / `payeeKey` / `accountDigits` (merchant key), `normalizeAccountNumber` / `statementAccountNumbers` (account numbers) and `LABELLED_COLUMNS` / `formatLabelled` / `parseLabelled` / `labelledTransaction` / `labelledMerchantKey` (the labelled CSV the labeller writes and evaluation reads).
+Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` and `daysBetween` (amounts and calendar dates), `formatCategory` / `normalizeCategory` / `parseCategoriesConfig` (categories), `merchantKey` / `payeeKey` / `accountDigits` (merchant key), `normalizeAccountNumber` / `statementAccountNumbers` (account numbers), `mergeByDay` (overlapping statements of one account, each day from one file) and `LABELLED_COLUMNS` / `formatLabelled` / `parseLabelled` / `labelledTransaction` / `labelledMerchantKey` (the labelled CSV the labeller writes and evaluation reads).
 
 ## Parsing rules
 

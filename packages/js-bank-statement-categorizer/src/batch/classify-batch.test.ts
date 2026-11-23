@@ -61,7 +61,7 @@ const savings = {
 
 describe('classifyBatch', () => {
   it('classifies each statement, then pairs transfers across the batch', async () => {
-    const result = await classifyBatch([everyday, savings], sources, income);
+    const result = await classifyBatch([everyday, savings], sources, () => income);
     expect(result.decisions).toEqual([
       [
         {
@@ -83,7 +83,7 @@ describe('classifyBatch', () => {
     const result = await classifyBatch(
       [savings],
       { ...sources, accounts: { status: 'missing' } },
-      income,
+      () => income,
     );
     expect(result.decisions[0].map((d) => d.output)).toEqual([true, true]);
   });

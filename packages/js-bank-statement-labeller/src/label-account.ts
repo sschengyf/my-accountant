@@ -1,9 +1,9 @@
-import { isBank, STATEMENT_PARSERS } from 'js-bank-statement-core';
+import { isBank, mergeByDay, STATEMENT_PARSERS } from 'js-bank-statement-core';
 import { accountSlug, InvalidLedgerRow, isUnlabelled, LedgerRow } from './ledger';
 import { matchLedger } from './matching';
 import { labelledCsv, summarize, Summary, writeFileAtomic } from './output';
 import { labelledPath, statementDir } from './paths';
-import { mergeByDay, readStatements } from './statements';
+import { readStatements } from './statements';
 
 export type AccountResult = { ok: true; summary: Summary } | { ok: false; error: string };
 

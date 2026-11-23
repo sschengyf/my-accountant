@@ -30,7 +30,7 @@ flowchart TD
   bad -->|yes| e3[Error: this account only]
   bad -->|no| read[Parse every .csv with the bank's parser<br/>statements/read-statements.ts]
   read -->|a file fails| e4[Error: Statement i of n]
-  read --> merge[Merge overlapping files per day<br/>statements/merge-by-day.ts]
+  read --> merge[Merge overlapping files per day<br/>core mergeByDay]
   merge --> match[Match against this account's ledger rows,<br/>leaving out balance adjustments<br/>matching/match-ledger.ts]
   match --> write[Write labelled/anz-go.csv atomically<br/>output/labelled-csv.ts, write-file-atomic.ts]
   write --> sum[Summary counts]

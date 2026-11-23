@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { StatementParser } from 'js-bank-statement-core';
-import { byCodeUnit, StatementFile } from './merge-by-day';
+import { byCodeUnit, StatementFile, StatementParser } from 'js-bank-statement-core';
 
 export type StatementsResult = { ok: true; files: StatementFile[] } | { ok: false; error: string };
 

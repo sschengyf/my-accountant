@@ -22,6 +22,8 @@
     "train-production": "ts-node src/eval/cli.ts production",
     "prebuild-history": "yarn workspace js-bank-statement-core build",
     "build-history": "ts-node src/history/cli.ts",
+    "precategorize": "yarn workspace js-bank-statement-core build",
+    "categorize": "ts-node src/categorize/cli.ts",
     "test": "jest"
   },
   "jest": {
@@ -51,15 +53,13 @@
     "express": "^4.21.2",
     "js-bank-statement-core": "1.0.0",
     "multer": "^1.4.5-lts.1",
-    "onnxruntime-node": "^1.20.1",
-    "xlsx": "^0.18.5"
+    "onnxruntime-node": "^1.20.1"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/multer": "^1.4.12",
     "@types/nodemon": "^1.19.6",
-    "@types/xlsx": "^0.0.36",
     "nodemon": "^3.1.9",
     "@types/jest": "^29.5.14",
     "jest": "^29.7.0",

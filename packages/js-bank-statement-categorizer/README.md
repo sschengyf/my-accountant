@@ -10,11 +10,26 @@ This service is to categorize the bank statement transactions by trained model.
 | ANZ      | CSV             | `DD/MM/YYYY` |
 | Kiwibank | CSV             | `YYYY-MM-DD` |
 
-Pass the bank and the MoneyWiz account via query parameters when calling `POST /upload` (e.g. `?bank=kiwibank&account=Kiwibank%20free-up`). Statements are parsed by `js-bank-statement-core`; a non-CSV file (e.g. xlsx) or a file missing the bank's columns returns `400` with an error message. Each bank requires its own trained ONNX model in `models/` (e.g. `kiwibank_transaction_classifier.onnx`). On start the service logs whether `accounts.json`, `categories.json` and `history.json` loaded (counts only).
+## Daily use
+
+1. Export statements from the banks as CSV, keeping the file names the banks give them (ANZ statements name the account only in the file name).
+2. Upload any number of them, for any accounts and dates, in one go: `POST /upload` with the multipart field `files`, or without the server:
+
+   ```sh
+   yarn workspace js-bank-statement-categorizer categorize data/raw/anz-go/ path/to/statement.csv
+   ```
+
+   Relative paths are from the repo root; a folder means the `.csv` files directly in it (handy because statement file names hold account numbers, so they stay off the command line). Several files of one account may overlap: they are merged by day. The CSV goes to `agent-context/money-wiz-<UTC time>Z.csv` and the summary is printed.
+3. Import the CSV into MoneyWiz with the date format `YYYY-MM-DD`. Where dates overlap with earlier imports, MoneyWiz lists duplicates; the default Clear & Reconcile is fine.
+4. In MoneyWiz, search for `[Review]`, set the category or transfer (or delete the row, for an incoming transfer already imported from the other account), and clear the note.
+
+## `POST /upload`
+
+Multipart field `files` (one or more statements; the single `file` field older clients send also works), at most 20 files of 5 MB, kept in memory. Each statement's account and bank come from the statement itself (`src/statements/`), so no query parameters are needed (`bank` and `account` are ignored). The response is one MoneyWiz CSV (`Account`, `Transfers`, `Description`, `Payee`, `Category`, `Date` as `YYYY-MM-DD`, `Time`, `Amount`, `Currency`), with the processing summary as JSON in the `X-Categorize-Summary` header: per file the account (or why it was skipped), rows by source, transfers, incoming transfers left out by account, warnings and import hints. Counts and account names only; at most 4 KB. Overlapping files of one account are merged by day, so shared days are written once. A file that cannot be identified or parsed is skipped and listed; with none left the response is `400` with the summary. The service needs `config/` (set `CONFIG_DIR` in a container): without `accounts.json` no statement can be matched to an account. Each bank needs its trained ONNX model in `models/` (e.g. `kiwibank_transaction_classifier.onnx`). `config/` and `history.json` are read once at startup (restart after changing them), and the service logs whether they loaded (counts only).
 
 ## Classification pipeline
 
-`src/pipeline/` classifies a statement in layers: interest and withholding tax (`src/bank-rules/`, fixed Tran Types), account rules (`config/accounts.json` identifiers), history per account and merchant key (`DATA_DIR/history.json`), then ONNX for the rest; anything uncertain goes to review. `src/batch/` runs it over several statements at once and then decides transfers across the batch (`src/transfers/`): transfers between uploaded accounts are output on the outgoing side only, with same-batch pairing. `src/statements/` tells which uploaded account a statement belongs to, by the account number in it (ASB header, Kiwibank column, the bank's original file name for ANZ). For now only evaluation uses the batch; `/upload` still calls ONNX directly until stage 3. See [`docs/categorizer-pipeline.md`](../../docs/categorizer-pipeline.md) for the flow, and `config/accounts.example.json` for the accounts format (an account with a `bank` needs an `accountNumber` for its statements to be identified). Thresholds are constants in `src/pipeline/thresholds.ts` (history 0.6, ONNX 0.5), chosen with `eval-all`.
+`src/pipeline/` classifies a statement in layers: interest and withholding tax (`src/bank-rules/`, fixed Tran Types), account rules (`config/accounts.json` identifiers), history per account and merchant key (`DATA_DIR/history.json`), then ONNX for the rest; anything uncertain goes to review. `src/batch/` runs it over several statements at once and then decides transfers across the batch (`src/transfers/`): transfers between uploaded accounts are output on the outgoing side only, with same-batch pairing. `src/statements/` tells which uploaded account a statement belongs to, by the account number in it (ASB header, Kiwibank column, the bank's original file name for ANZ). `src/categorize/` runs a batch of uploaded files end to end for `/upload` and the `categorize` command, and `src/money-wiz/` writes the CSV, with `[Review] ...` descriptions for review rows. See [`docs/categorizer-pipeline.md`](../../docs/categorizer-pipeline.md) for the flow, and `config/accounts.example.json` for the accounts format (an account with a `bank` needs an `accountNumber` for its statements to be identified). Thresholds are constants in `src/pipeline/thresholds.ts` (history 0.6, ONNX 0.5), chosen with `eval-all`.
 
 ## History
 

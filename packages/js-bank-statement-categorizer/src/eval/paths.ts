@@ -1,4 +1,5 @@
 import path from 'path';
+import { onnxModelName } from '../files';
 import { SplitName } from './build-splits';
 
 export const evalDir = (dataDir: string) => path.join(dataDir, 'eval');
@@ -13,7 +14,7 @@ export const productionModelDir = (bank: string) => path.join(PRODUCTION_DIR, ba
 
 // The files train.py writes for a bank, which /upload reads from models/.
 export const modelFileNames = (bank: string) => [
-  `${bank}_transaction_classifier.onnx`,
+  onnxModelName(bank),
   `${bank}_transaction_categories.json`,
 ];
 
@@ -26,4 +27,4 @@ export const testFile = (split: SplitName, bank: string) =>
 export const modelDir = (split: SplitName, bank: string) =>
   path.join(bankDir(split, bank), 'model');
 export const modelFile = (split: SplitName, bank: string) =>
-  path.join(modelDir(split, bank), `${bank}_transaction_classifier.onnx`);
+  path.join(modelDir(split, bank), onnxModelName(bank));

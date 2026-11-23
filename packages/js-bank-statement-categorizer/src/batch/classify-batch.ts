@@ -23,19 +23,25 @@ export function uploadedAccounts(
   );
 }
 
-// Classifies each statement, then decides the transfers across the whole batch (design
-// decision 16). Decisions come back per statement, in row order.
+// Classifies each statement with its bank's classifier, then decides the transfers across the
+// whole batch (design decision 16). Decisions come back per statement, in row order.
 export async function classifyBatch(
   batch: Statement[],
   sources: PipelineSources,
-  classifier: Classifier,
+  classifierFor: (bank: Bank) => Classifier,
   thresholds: Thresholds = THRESHOLDS,
 ): Promise<BatchResult> {
   const results: PipelineResult[] = [];
   for (const statement of batch) {
     const { account, bank, transactions } = statement;
     results.push(
-      await classifyTransactions(transactions, { account, bank }, sources, classifier, thresholds),
+      await classifyTransactions(
+        transactions,
+        { account, bank },
+        sources,
+        classifierFor(bank),
+        thresholds,
+      ),
     );
   }
   const decisions = decideTransfers(

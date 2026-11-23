@@ -1,4 +1,4 @@
-import { Transaction } from 'js-bank-statement-core';
+import { Transaction } from '../transaction';
 import { mergeByDay } from './merge-by-day';
 
 const tx = (Date: string, Payee: string, Amount = '-1.00'): Transaction => ({

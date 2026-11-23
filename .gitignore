@@ -12,7 +12,6 @@ data/*
 config/*
 !config/*.example.json
 !config/.gitkeep
-uploads/
 # Notebook outputs come from real data; production models go to the categorizer's models/
 packages/transaction-modeller/notebooks/models/*
 !packages/transaction-modeller/notebooks/models/.keep

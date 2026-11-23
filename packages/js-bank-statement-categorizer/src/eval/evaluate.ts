@@ -225,7 +225,7 @@ async function evaluateTransfers(runs: TimeRun[], inputs: EvalInputs): Promise<T
     runs.flatMap((run) => run.transactions),
     runs.flatMap((run) => run.predictions),
   );
-  const { decisions } = await classifyBatch(batch, sources, classifier);
+  const { decisions } = await classifyBatch(batch, sources, () => classifier);
   return transferMetrics(
     statements.map((s, i) => ({ samples: s.samples, decisions: decisions[i] })),
     uploadedAccounts(sources) ?? new Set(),

@@ -1,4 +1,4 @@
-import { Transaction } from 'js-bank-statement-core';
+import { Transaction } from '../transaction';
 
 export type StatementFile = { name: string; transactions: Transaction[] };
 
