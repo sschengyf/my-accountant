@@ -216,7 +216,7 @@ flowchart LR
   - `src/pipeline/`：分层编排、`source` 字段
   - `src/money-wiz/`：CSV 生成（现 `money-wiz-file-generator.ts` 移入）
   - `src/eval/`：评估脚本
-  - 依赖方向：`pipeline` → `bank-rules` / `account-rules` / `classifiers` / `history` / `config`；`account-rules`、`statements` 可以依赖 `config`（账户类型和 identifier 的比较方式）；`transfers` 只依赖 `pipeline` 的类型；`batch` → `pipeline` / `transfers` / `classifiers`；`eval` 可以依赖以上所有模块；其余互不引用（`history/cli.ts` 是命令行入口，可以读 `config`）；都可以依赖 core 和 `files`；`index.ts`（HTTP）只依赖 core 的 `parsers`、`pipeline`、`money-wiz`，以及 `files`（`DATA_DIR` / `CONFIG_DIR` 的默认路径）。
+  - 依赖方向：`pipeline` → `bank-rules` / `account-rules` / `classifiers` / `history` / `config`；`account-rules`、`statements` 可以依赖 `config`（账户类型和 identifier 的比较方式）；`transfers` 只依赖 `pipeline` 的类型；`batch` → `pipeline` / `transfers` / `classifiers`；`eval` 可以依赖以上所有模块；其余互不引用（`history/cli.ts` 是命令行入口，可以读 `config`）；都可以依赖 core 和 `files`；`categorize` → `batch` / `statements` / `money-wiz` / `classifiers` / `pipeline`（`defaultDeps`：读取配置、每家银行的 ONNX 模型，`/upload` 和命令行共用）；`money-wiz` 只依赖 `pipeline`、`transfers` 的类型；`index.ts`（HTTP）只依赖 `categorize`、`classifiers`、`pipeline`（读取配置）和 `files`（`DATA_DIR` / `CONFIG_DIR` 的默认路径）。
 - **纯函数为主**：规范化、规则匹配、查表、CSV 生成都是纯函数；读文件、HTTP、ONNX 推理放在边缘。函数只接收用到的参数（例如 `Pick<Config, 'accounts'>`）。
 - **预期内的错误是返回值**：配置校验失败、Ollama 超时、输出非法等返回 `{ ok: false, error }`，不抛异常；只有编程错误才抛。
 - **不修改输入**：用 `map` / `filter`，排序前先复制。
@@ -437,6 +437,8 @@ flowchart LR
 
 ### 阶段 2b：多账户批处理与转账配对
 
+状态：已完成（2026-11-23，commit `c23aaa8`）。分两批上传并导入 MoneyWiz 的人工检查移到阶段 3。
+
 前提：你导出全部 11 个账户同一时间段的流水和 MoneyWiz 账本，放入 `data/raw/`；`accounts.json` 填好 `bank`、`accountNumber`。已完成（2026-11-23）：流水从 2025-01-01 起，账本到 2026-11 上旬；旧 ASB GST 账户已关闭，流水和账号都看不到了，所以 ASB GST 的流水从 2026-02 起。旧账号从其他 ASB 账户转给 ASB GST 的流水里找出（只有一个不认识的号码，银行和分行与其他 ASB 账户相同，只出现在 13 笔转给 ASB GST 的转账和新账户的第一笔里），作为 identifier 填进 ASB GST，其他账户 2025 年转给它的 13 笔都能被账户规则识别。
 
 1. 文件 → 账户识别（设计决定 15），识别不了的文件报错不处理。
@@ -458,10 +460,12 @@ flowchart LR
 - 转账，全部数据（只用账户规则和配对，不加载历史，避免用测试行本身作答）：转出 561/566（99.1%）正确；另外 4 笔账户规则指向的账户与账本不同，流水里那个账户正好有同金额的转入，与 Budget → Pool 那笔一样是账本按最终去向记账；1 笔没有识别（待确认）。没有输出的转入 587 笔：558 笔是账本里的转账，29 笔账本里没有标签（16 笔在账本结束之后，13 笔 labeller 没配上），都是批内配对的结果；有标签的行误丢收入 0。
 - 利息和预扣税：256 行命中（250 行账本里没有记录，`Investments` 3、`Taxes` 3），没有命中其他类别或转账。
 - 阈值复核：查表 0.6 仍是“准确率 ≥ 90% 且转账误判为 0”里覆盖最大的一档（ASB 91.7%、ANZ 100%、Kiwibank 100%），ONNX 0.5 不变。只会是转账的 Tran Type：ANZ `Transfer` 303/0、Kiwibank `CREDIT TRANSFER` 63/0、ASB `TFR OUT` 221/1（1 笔是 GST 税款），列表不变。
-- 未做：你本人分两批上传并导入 MoneyWiz 的检查要等阶段 3 的 `/upload` 和 CSV 输出，移到阶段 3 一起做。
+- 你本人分两批上传并导入 MoneyWiz 的检查要等阶段 3 的 `/upload` 和 CSV 输出，移到阶段 3 的验收标准（2026-11-23 决定）。
 - 你本人把同一段时间的流水分两批上传（先一个账户、再另一个账户），都导入 MoneyWiz，检查转账没有重复、余额正确。
 
 ### 阶段 3：CSV 输出与切换 `/upload`
+
+状态：已完成（2026-11-23），commit 见下次提交。你本人验收（2026-11-23）：11/07–11/23 的新流水（ASB GST 这段没有交易，其余 10 个账户）分两批（ASB 3 个账户；ANZ 和 Kiwibank 7 个账户）上传并导入 MoneyWiz，余额全部正确，转账无重复；第 1 批未输出的 2 笔转入在导入第 2 批后出现。分类结果总体可以；问题：7 笔历史里没有的新商家（健身房、服装）被 ONNX 以 0.52–0.62 的置信度判为 Dining（ASB Functor 训练数据中 Dining 最多，Fitness/Sport 和 Clothing 很少），这是阶段 4 的验收例子；ONNX 阈值不调（ASB 调到 0.7 时评估中 574 笔里 500 笔要待确认）。重叠上传的检查等你下次下载流水时做。multer 升级到 2.x（1.4.5 有已知 DoS 漏洞）。
 
 1. `/upload` 切换到分层流水线，接收多个文件、返回一个 CSV。
 2. MoneyWiz CSV：`Account` 为 MoneyWiz 账户名；日期 `YYYY-MM-DD`；转账只输出转出一边，填 `Transfers`、`Category` 留空；待确认留空 `Category`、按设计决定 11 填 `Description`；去掉 `Probability` 列。
@@ -469,11 +473,39 @@ flowchart LR
 4. 处理汇总响应头 `X-Categorize-Summary`（设计决定 14），包括未输出的转入（设计决定 16）和重复导入提示（设计决定 18）。
 5. README 写明日常流程：随时上传 → 导入 MoneyWiz（重叠部分按默认 Clear & Reconcile）→ 搜索 `[Review]` 处理待确认。
 
+**实现细节**（2026-11-23 起草）
+
+- **每家银行一个分类器**：`classifyBatch` 现在整批只收一个分类器，而每家银行有各自的 ONNX 模型。改为传入 `classifierFor(bank)`，每个文件用自己银行的模型；评估传入一个按交易缓存预测结果的分类器（各银行的预测事先算好）。
+- **`/upload` 接口**：`POST /upload`，multipart 字段 `files`（一个或多个文件；也接受旧的单个 `file` 字段）。不再读 `bank`、`account` 查询参数：每个文件的账户和银行由 `identifyStatement` 从内容和原始文件名得出（multer 的 `originalname`）。multer 改用内存存储，单个文件上限 5 MB、一次最多 20 个，超过返回 400；不再写 `uploads/`，`uploads/` 目录和 `.gitignore` 条目删掉。
+- **处理流程**（纯函数 + 边缘 I/O）：每个文件识别 → 解析 → 同一账户的多个文件按天合并（与 labeller 相同的 `mergeByDay`，移到 core 共用；否则重叠的日子在同一个 CSV 里写两遍，转账也会重复）→ `classifyBatch`（配置文件在启动时读一次，和现在一样；改了配置或历史要重启）→ 生成 CSV 和汇总。识别或解析失败的文件不处理，列在汇总里；其余照常。没有一个文件能处理时返回 400 和汇总，不返回空 CSV。上传本身出错（超过上限、multipart 格式错误）也返回 400 和 JSON，日志只记错误代码。
+- **MoneyWiz CSV**（新模块 `src/money-wiz/`，替换 `money-wiz-file-generator.ts`、`categorizer.ts`、`types.ts`，不再用 `xlsx`，改用 core 的 `formatCsv`，依赖少一个）：
+  - 列：`Account`、`Transfers`、`Description`、`Payee`、`Category`、`Date`、`Time`、`Amount`、`Currency`（与现在相同，去掉 `Probability`）。不写 `sep=,` 行（现在也不写，导入正常）。
+  - `Date` 为 `YYYY-MM-DD`；`Time` 为 `9:00 AM`、`Currency` 为 `NZD`（不变）；`Amount` 用 `amountToCents` 规范成 `-12.34`（Kiwibank 的 `- 12.34` 也统一）。
+  - 普通行：`Category`；转账：`Transfers` 为对方账户、`Category` 留空；不输出的转入不写；待确认：`Category`、`Transfers` 留空，`Description` 按下面的文字。
+  - 行的顺序：按上传文件的顺序，文件内按流水原来的顺序。
+- **待确认的 `Description`**（英文、只用 ASCII，非 ASCII 字符替换为 `?`，以 `[Review]` 开头）：
+  - 有类别建议：`[Review] Suggested: <类别> (<history|onnx> <百分比>)`；
+  - 转出、多个候选：`[Review] Possible transfer -> A / B (change to transfer)`；
+  - 转入、候选里有非上传账户或不确定：`[Review] Possible transfer from A / B (delete if imported from A / B)`；
+  - 只会是转账的 Tran Type、没有候选：转出 `[Review] Possible transfer (change to transfer)`，转入 `[Review] Possible transfer from another account (delete if imported from it)`；历史里有类别时附在后面（`; Suggested: ...`），转账提示在前，免得照着类别改、把已经由对方转出生成的转入再记一次；
+  - 没有建议（分类器失败等）：`[Review] No suggestion`。
+  - 每种原因的文字只在一处定义（`src/money-wiz/`），单元测试覆盖每种 `ReviewReason`。
+- **汇总 `X-Categorize-Summary`**（JSON，ASCII）：
+  - `files`：每个文件的账户（或 `error`，不含文件名，因为文件名可能含账号）、行数；
+  - `sources`：写进 CSV 的各来源笔数；`transfers`：转出数、配对数、作为待确认输出的转入数（有候选账户或 Tran Type 只会是转账）；`leftOut`：未输出的转入按对方账户计数（候选不止一个时记为 `one of the uploaded accounts`）；
+  - `warnings`：数据源警告、`classifier-failed`、所有日期的日都 ≤ 12（导入时日期格式要选对）；`hints`：固定的导入提示（日期格式选 YYYY-MM-DD；重叠时 MoneyWiz 提示重复，默认 Clear & Reconcile；未输出的转入要确认对方账户的转出已经或将会导入）。
+  - `warnings` 还包括：不是 UTF-8 的文件（按序号和账户）、同一账户重叠的文件合并掉的行数。
+  - 超过 4 KB 时依次去掉 `hints`、`files` 细节，最后只留文件计数，并带 `"truncated": true`（上传失败时响应体和命令行仍有完整汇总）。CORS 加 `exposedHeaders`，浏览器端也能读。
+- **日志**：每次上传只打印文件数、各来源计数和警告，不打印账户名以外的内容。
+- **试用方式**（2026-11-23 决定）：Discord 入口要到阶段 6。在那之前用命令行脚本 `yarn workspace js-bank-statement-categorizer categorize <文件或目录...>`，它和 `/upload` 用同一个函数，把 CSV 写到 `agent-context/money-wiz-<UTC 时间到秒>Z.csv`（不覆盖之前的结果），把汇总打印出来。相对路径从仓库根目录算起（`yarn workspace` 在包目录运行脚本，`INIT_CWD` 也指向包目录）；目录表示其中直接包含的 `.csv`（不分大小写，不进子目录），这样带账号的文件名不会出现在命令行和 yarn 的回显里。读不了的参数只报序号和错误代码（路径可能含账号），其余照常处理。也可以用 `curl -F files=@...` 调 `/upload`。
+- **Slack bot**：GCP 版本冻结不动。本地 Slack bot 仍然发送单个 `file` 和查询参数，新接口忽略这些参数、照样处理，所以不用改；下线前不再维护。
+
 **验收标准**
 
 - CSV 生成的单元测试覆盖三种行：普通、转账、待确认；以及多账户合并。
 - 处理汇总的单元测试覆盖：各来源计数、未输出的转入分组、缺失 `history.json`、未知账户、文件识别失败、日期都 ≤ 12 号的警告、超过 4KB 时截断。
 - 你用一个月全账户的 CSV 实际导入 MoneyWiz 一次：类别、转账（无重复、余额正确）、未分类都显示正确，待确认交易的 `Description` 可见且能搜索到 `[Review]`；再上传一份与之日期重叠的流水并导入，MoneyWiz 只把重叠部分列为重复，导入后没有重复交易。
+- （从阶段 2b 移来）你本人把同一段时间的流水分两批上传（先一个账户、再另一个账户），都导入 MoneyWiz，检查转账没有重复、余额正确。
 
 ### 阶段 4：本地 LLM 分类器
 
@@ -488,10 +520,11 @@ flowchart LR
 - 关掉 Ollama 后服务仍能生成 CSV（降级到 ONNX），处理汇总中出现降级警告。
 - 单元测试用模拟的 HTTP 响应覆盖：合法输出、非法类别、格式错误、超时、总截止时间、去重。
 - 你用真实的一个月流水跑一次，看结果。
+- 阶段 3 验收中被 ONNX 判错的新商家（健身房 → `Leisure > Fitness/Sport`，服装品牌 → `Clothing`，都被判成 Dining）由 Ollama 判对，或进入待确认。
 
 ### 阶段 5：本地部署
 
-1. categorizer 的 Docker 配置：只读挂载 `config/` 和 `data/history.json`（服务不需要原始流水）；端口只绑定 `127.0.0.1`；通过 `host.docker.internal` 访问宿主机的 Ollama。
+1. categorizer 的 Docker 配置：只读挂载 `config/` 和 `data/history.json`（服务不需要原始流水；阶段 3 起没有 `accounts.json` 就识别不了任何文件，所以现在的镜像不挂载配置时每次上传都返回 400）；端口只绑定 `127.0.0.1`；通过 `host.docker.internal` 访问宿主机的 Ollama。
 2. 优雅退出（SIGTERM）、日志输出到 stdout、日志脱敏。
 
 **验收标准**：重新构建镜像，本地容器能启动、打印配置加载状态，并完成一次分类；从局域网其他设备无法访问端口。
