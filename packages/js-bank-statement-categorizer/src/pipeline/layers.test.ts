@@ -37,6 +37,32 @@ const decide = (overrides: Parameters<typeof transaction>[0], ctx: Partial<Layer
   decideBeforeClassifier(transaction(overrides), { ...context, ...ctx });
 
 describe('decideBeforeClassifier', () => {
+  const interest = { 'Tran Type': 'INT', Payee: 'savings acct', Amount: '1.23' };
+  const withInterest = {
+    ...categories,
+    categories: [...categories.categories, { name: 'Interest' }],
+  };
+
+  it('takes interest before account rules and history', () => {
+    expect(decide(interest, { categories: withInterest })).toEqual({
+      kind: 'category',
+      category: 'Interest',
+      source: 'bank-rule',
+    });
+  });
+
+  it('checks the interest and tax categories against categories.json', () => {
+    expect(decide(interest)).toEqual({
+      kind: 'review',
+      source: 'review',
+      reason: 'invalid-category',
+      suggestion: { kind: 'category', category: 'Interest', share: 1, from: 'bank-rule' },
+    });
+    expect(decide(interest, { categories: undefined })).toMatchObject({
+      reason: 'no-categories',
+    });
+  });
+
   it('takes a transfer from one matching account rule before history', () => {
     expect(decide({ Payee: 'Mock Store', Memo: 'savings acct' })).toEqual({
       kind: 'transfer',

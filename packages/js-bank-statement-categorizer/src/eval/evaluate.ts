@@ -8,6 +8,7 @@ import {
   parseLabelled,
   Transaction,
 } from 'js-bank-statement-core';
+import { classifyBatch, Statement, uploadedAccounts } from '../batch';
 import { Classifier, ClassifierPrediction, classifyWithOnnx } from '../classifiers';
 import { AccountsConfig } from '../config';
 import { FileState } from '../files';
@@ -20,12 +21,14 @@ import {
   THRESHOLDS,
   TRANSFER_ONLY_TRAN_TYPES,
 } from '../pipeline';
-import { Sample } from '../samples';
+import { readLabelledFiles, Sample } from '../samples';
+import { bankRuleCounts } from './bank-rule-counts';
 import { SplitInfo } from './build-splits';
 import { byAccount, merchantMetrics, Prediction, timeMetrics } from './metrics';
 import { evalDir, modelFile, splitInfoPath, testFile, trainFile } from './paths';
 import { BankResult, EvalReport } from './report';
 import { HISTORY_SWEEP, ONNX_SWEEP, SweepRow, sweepRow } from './sweep';
+import { TransferMetrics, transferMetrics } from './transfer-metrics';
 import { splitBanks } from './train';
 
 export type EvalInputs = { categories: CategoriesConfig; accounts: FileState<AccountsConfig> };
@@ -65,6 +68,13 @@ const cachedClassifier = (
   };
 };
 
+// Test rows grouped as an upload would: one statement per account, accounts sorted, row indexes
+// in order.
+const byStatement = (samples: Sample[]): [string, number[]][] =>
+  [...new Set(samples.map((s) => s.Account))]
+    .sort()
+    .map((account) => [account, samples.flatMap((s, i) => (s.Account === account ? [i] : []))]);
+
 // Runs the pipeline account by account, as an upload would, and puts results back in row order.
 async function runPipeline(
   samples: Sample[],
@@ -76,8 +86,7 @@ async function runPipeline(
 ): Promise<{ predictions: Prediction[]; warnings: string[] }> {
   const predictions: Prediction[] = new Array(samples.length);
   const warnings = new Set<string>();
-  for (const account of [...new Set(samples.map((s) => s.Account))].sort()) {
-    const indexes = samples.flatMap((s, i) => (s.Account === account ? [i] : []));
+  for (const [account, indexes] of byStatement(samples)) {
     const result = await classifyTransactions(
       indexes.map((i) => transactions[i]),
       { account, bank },
@@ -91,7 +100,16 @@ async function runPipeline(
   return { predictions, warnings: [...warnings] };
 }
 
-type BankEval<M> = { result: BankResult<M>; sweep: SweepRow[] };
+// One bank's time-split test rows with their ONNX predictions, kept for the transfer run.
+type TimeRun = {
+  bank: Bank;
+  train: Sample[];
+  test: Sample[];
+  transactions: Transaction[];
+  predictions: ClassifierPrediction[];
+};
+
+type BankEval<M> = { result: BankResult<M>; sweep: SweepRow[]; run?: TimeRun };
 
 const failed = <M>(error: string): BankEval<M> => ({ result: { ok: false, error }, sweep: [] });
 
@@ -142,6 +160,13 @@ async function evaluateTime(
       warnings: main.warnings,
     },
     sweep,
+    run: {
+      bank,
+      train: train.rows,
+      test: test.rows,
+      transactions,
+      predictions: onnx.predictions,
+    },
   };
 }
 
@@ -175,6 +200,38 @@ async function evaluateMerchant(
   };
 }
 
+// Every bank's time-split test rows as one batch, one statement per account, through the same
+// batch step an upload uses: transfers between uploaded accounts, judged against the ledger.
+async function evaluateTransfers(runs: TimeRun[], inputs: EvalInputs): Promise<TransferMetrics> {
+  const statements = runs.flatMap((run) =>
+    byStatement(run.test).map(([account, indexes]) => {
+      return {
+        samples: indexes.map((i) => run.test[i]),
+        statement: {
+          account,
+          bank: run.bank,
+          transactions: indexes.map((i) => run.transactions[i]),
+        } satisfies Statement,
+      };
+    }),
+  );
+  const sources: PipelineSources = {
+    accounts: inputs.accounts,
+    categories: { status: 'loaded', value: inputs.categories },
+    history: { status: 'loaded', value: buildHistory(runs.flatMap((run) => run.train)) },
+  };
+  const batch = statements.map((s) => s.statement);
+  const classifier = cachedClassifier(
+    runs.flatMap((run) => run.transactions),
+    runs.flatMap((run) => run.predictions),
+  );
+  const { decisions } = await classifyBatch(batch, sources, classifier);
+  return transferMetrics(
+    statements.map((s, i) => ({ samples: s.samples, decisions: decisions[i] })),
+    uploadedAccounts(sources) ?? new Set(),
+  );
+}
+
 function readSplitInfo(dataDir: string): SplitInfo | undefined {
   try {
     return JSON.parse(fs.readFileSync(splitInfoPath(dataDir), 'utf-8'));
@@ -197,16 +254,23 @@ export async function evaluateAll(
     merchant: {},
     sweep: { history: {}, onnx: {} },
   };
+  const runs: TimeRun[] = [];
   for (const { split, bank } of splitBanks(dataDir)) {
     if (split === 'time') {
-      const { result, sweep } = await evaluateTime(root, bank, inputs);
+      const { result, sweep, run } = await evaluateTime(root, bank, inputs);
       report.time[bank] = result;
       report.sweep.history[bank] = sweep;
+      if (run) runs.push(run);
     } else {
       const { result, sweep } = await evaluateMerchant(root, bank, inputs);
       report.merchant[bank] = result;
       report.sweep.onnx[bank] = sweep;
     }
   }
+  if (runs.length > 0) report.transfers = await evaluateTransfers(runs, inputs);
+  const labelled = readLabelledFiles(dataDir);
+  report.bankRule = labelled.ok
+    ? bankRuleCounts(labelled.files.flatMap((file) => file.rows))
+    : { error: labelled.error };
   return report;
 }

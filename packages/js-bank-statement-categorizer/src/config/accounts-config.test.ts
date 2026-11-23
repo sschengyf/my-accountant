@@ -13,22 +13,47 @@ const parse = (accounts: unknown[]) => parseAccountsConfig({ accounts });
 describe('parseAccountsConfig', () => {
   it('reads accounts, trimming names and identifiers', () => {
     const result = parse([
-      account({ moneyWizName: ' Mock Everyday ', bank: 'anz', identifiers: [' mock-0001 '] }),
+      account({
+        moneyWizName: ' Mock Everyday ',
+        bank: 'anz',
+        accountNumber: '01-0000-0000001-00',
+        identifiers: [' mock-0001 '],
+      }),
       { moneyWizName: 'Mock Broker' },
     ]);
     expect(result).toEqual({
       ok: true,
       value: {
         accounts: [
-          { moneyWizName: 'Mock Everyday', bank: 'anz', identifiers: ['mock-0001'] },
+          {
+            moneyWizName: 'Mock Everyday',
+            bank: 'anz',
+            accountNumber: '01-0000-0000001-00',
+            identifiers: ['mock-0001'],
+          },
           { moneyWizName: 'Mock Broker', identifiers: [] },
         ],
       },
     });
   });
 
+  it('accepts an uploaded account without an account number: only its files go unidentified', () => {
+    expect(parse([account({ bank: 'anz' })])).toMatchObject({ ok: true });
+  });
+
+  it('treats account number identifiers that differ only in the suffix as shared', () => {
+    const result = parse([
+      account({ identifiers: ['00-0000-0000001-01'] }),
+      account({ moneyWizName: 'Mock Savings', identifiers: ['00-0000-0000001-001'] }),
+    ]);
+    expect(result).toEqual({
+      ok: false,
+      error: 'Accounts share an identifier: "Mock Everyday" and "Mock Savings".',
+    });
+  });
+
   it('keeps notes and account numbers', () => {
-    const result = parse([account({ notes: 'Mock notes', accountNumber: '00-0000-0000000-00' })]);
+    const result = parse([account({ notes: 'Mock notes', accountNumber: ' 00-0000-0000000-00 ' })]);
     expect(result.ok && result.value.accounts[0]).toMatchObject({
       notes: 'Mock notes',
       accountNumber: '00-0000-0000000-00',
@@ -99,6 +124,23 @@ describe('parseAccountsConfig', () => {
     expect(result).toEqual({
       ok: false,
       error: 'Accounts share an identifier: "Mock Everyday" and "Mock Savings".',
+    });
+  });
+});
+
+describe('parseAccountsConfig account numbers', () => {
+  it('rejects an account number shared by two accounts, with either suffix, without quoting it', () => {
+    const result = parse([
+      account({ accountNumber: '01-0000-0000001-01' }),
+      account({
+        moneyWizName: 'Mock Savings',
+        identifiers: [],
+        accountNumber: '01-0000-0000001-001',
+      }),
+    ]);
+    expect(result).toEqual({
+      ok: false,
+      error: 'Accounts share an account number: "Mock Everyday" and "Mock Savings".',
     });
   });
 });

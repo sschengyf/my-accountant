@@ -1,7 +1,9 @@
 import { Thresholds } from '../pipeline';
+import { BankRuleCounts } from './bank-rule-counts';
 import { SplitInfo } from './build-splits';
 import { MerchantMetrics, TimeMetrics } from './metrics';
 import { SweepRow } from './sweep';
+import { TransferMetrics } from './transfer-metrics';
 
 export type BankResult<M> =
   | {
@@ -21,6 +23,10 @@ export type EvalReport = {
   merchant: Record<string, BankResult<MerchantMetrics>>;
   // History thresholds on the time split; ONNX thresholds on the merchant split.
   sweep: { history: Record<string, SweepRow[]>; onnx: Record<string, SweepRow[]> };
+  // All banks' time-split test rows as one upload batch.
+  transfers?: TransferMetrics;
+  // Interest and withholding tax rule over every labelled-file row, or why they were not read.
+  bankRule?: BankRuleCounts | { error: string };
 };
 
 const pct = (n: number, d: number) => (d === 0 ? '-' : `${((100 * n) / d).toFixed(1)}%`);
@@ -105,6 +111,26 @@ function sweepLines(title: string, banks: Record<string, SweepRow[]>, current: n
   ];
 }
 
+function transferLines(m: TransferMetrics | undefined): string[] {
+  if (!m) return [];
+  return [
+    '',
+    'Transfers between uploaded accounts (time split, every evaluated bank as one batch):',
+    `  outgoing: ${m.outgoingRight}/${m.outgoing} output as a transfer to the right account (${pct(m.outgoingRight, m.outgoing)}), ${m.paired} paired in the batch`,
+    `  incoming: ${m.incoming}; ${m.incomingReview} output as review, ${m.incomingOutput} output as a category or transfer (would be booked twice)`,
+    `  left out: ${m.leftOut}, of which ${m.leftOutTransfers} are transfers in the ledger (${m.leftOut - m.leftOutTransfers} lost income)`,
+  ];
+}
+
+function bankRuleLines(counts: EvalReport['bankRule']): string[] {
+  if (!counts) return [];
+  if ('error' in counts) return ['', `Interest and tax rule: not counted: ${counts.error}`];
+  return [
+    '',
+    `Interest and tax rule (all labelled rows): ${counts.hits} hits; ${listCounts(counts.byLabel)}`,
+  ];
+}
+
 export function formatReport(report: EvalReport): string {
   const { info, thresholds } = report;
   return [
@@ -155,5 +181,7 @@ export function formatReport(report: EvalReport): string {
       report.sweep.onnx,
       thresholds.onnx,
     ),
+    ...transferLines(report.transfers),
+    ...bankRuleLines(report.bankRule),
   ].join('\n');
 }

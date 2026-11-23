@@ -1,5 +1,6 @@
 import { Bank, CategoriesConfig, Transaction } from 'js-bank-statement-core';
 import { matchAccounts } from '../account-rules';
+import { matchBankRule } from '../bank-rules';
 import type { ClassifierPrediction } from '../classifiers';
 import { Account } from '../config';
 import { History, lookupHistory } from '../history';
@@ -17,12 +18,19 @@ export type LayerContext = {
   historyThreshold: number;
 };
 
-// Layers 1 and 2 (account rules, history) and the transfer-only Tran Type check. Returns
-// undefined when the transaction should go to the classifier.
+// Layers 0 to 2 (interest and tax, account rules, history) and the transfer-only Tran Type check.
+// Returns undefined when the transaction should go to the classifier.
 export function decideBeforeClassifier(
   transaction: Transaction,
   context: LayerContext,
 ): Classification | undefined {
+  const bankCategory = matchBankRule(transaction);
+  if (bankCategory) {
+    const checked = checkCategory(bankCategory, context.categories, 'bank-rule', 1);
+    return checked.ok
+      ? { kind: 'category', category: checked.category, source: 'bank-rule' }
+      : checked.review;
+  }
   if (context.accounts) {
     const hits = matchAccounts(transaction, context.account, context.accounts);
     if (hits.length === 1) return { kind: 'transfer', account: hits[0], source: 'account-rule' };

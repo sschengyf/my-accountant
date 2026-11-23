@@ -1,5 +1,5 @@
 import { CategoriesConfig, formatCategory, normalizeCategory } from 'js-bank-statement-core';
-import { Classification, review } from './classification';
+import { CategorySource, Classification, review } from './classification';
 
 export type CategoryCheck = { ok: true; category: string } | { ok: false; review: Classification };
 
@@ -9,11 +9,11 @@ export const normalizeWith = (
   categories: Pick<CategoriesConfig, 'aliases'> | undefined,
 ) => (categories ? normalizeCategory(raw, categories.aliases) : formatCategory(raw));
 
-// Fully normalises a category from history or a classifier and checks it against categories.json.
+// Fully normalises a category from a layer and checks it against categories.json.
 export function checkCategory(
   raw: string,
   categories: Pick<CategoriesConfig, 'categories' | 'aliases'> | undefined,
-  from: 'history' | 'onnx',
+  from: CategorySource,
   share: number,
 ): CategoryCheck {
   const category = normalizeWith(raw, categories);

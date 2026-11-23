@@ -4,6 +4,8 @@ import { parseKiwibank } from './kiwibank';
 import { StatementParser } from './parse-result';
 
 export type { ParseResult, StatementParser } from './parse-result';
+export { statementAccountNumbers } from './statement-account';
+export type { StatementAccountResult } from './statement-account';
 export { parseAsb, parseAnz, parseKiwibank };
 
 export const STATEMENT_PARSERS = {

@@ -1,4 +1,4 @@
-import { Bank, isBank } from 'js-bank-statement-core';
+import { Bank, isAccountNumber, isBank, normalizeAccountNumber } from 'js-bank-statement-core';
 import { Parsed } from '../files';
 
 // One MoneyWiz account. Accounts with a bank are the ones whose statements are uploaded;
@@ -54,18 +54,19 @@ function readAccount(entry: unknown, index: number): Account | string {
   return {
     moneyWizName: name,
     ...(entry.bank !== undefined && { bank: entry.bank as Bank }),
-    ...(entry.accountNumber !== undefined && { accountNumber: entry.accountNumber as string }),
+    ...(entry.accountNumber !== undefined && {
+      accountNumber: (entry.accountNumber as string).trim(),
+    }),
     ...(entry.notes !== undefined && { notes: entry.notes as string }),
     identifiers: trimmed,
   };
 }
 
-// Pairs of accounts that share an identifier (compared as identifierText).
-function sharedIdentifiers(accounts: Account[]): string[] {
+// Pairs of accounts that share a key, such as an identifier.
+function sharedKeys(accounts: Account[], keysOf: (account: Account) => string[]): string[] {
   const owners = new Map<string, Set<string>>();
   accounts.forEach((account) =>
-    account.identifiers.forEach((id) => {
-      const key = identifierText(id);
+    keysOf(account).forEach((key) => {
       owners.set(key, new Set([...(owners.get(key) ?? []), account.moneyWizName]));
     }),
   );
@@ -74,6 +75,16 @@ function sharedIdentifiers(accounts: Account[]): string[] {
     .map((names) => [...names].sort().join('" and "'));
   return [...new Set(pairs)].sort();
 }
+
+// Identifiers that are account numbers also clash when only their suffix is written differently,
+// as the counterparty account is compared with them that way.
+const identifierKeys = (account: Account) =>
+  account.identifiers.flatMap((id) => [
+    `text ${identifierText(id)}`,
+    ...(isAccountNumber(id) ? [`number ${normalizeAccountNumber(id)}`] : []),
+  ]);
+const accountNumberKeys = (account: Account) =>
+  account.accountNumber ? [normalizeAccountNumber(account.accountNumber)].filter(Boolean) : [];
 
 // Validates parsed JSON from accounts.json.
 export function parseAccountsConfig(json: unknown): Parsed<AccountsConfig> {
@@ -93,9 +104,16 @@ export function parseAccountsConfig(json: unknown): Parsed<AccountsConfig> {
   if (duplicateNames.length > 0) {
     return { ok: false, error: `Duplicate accounts: ${duplicateNames.join(', ')}.` };
   }
-  const shared = sharedIdentifiers(accounts);
+  const shared = sharedKeys(accounts, identifierKeys);
   if (shared.length > 0) {
     return { ok: false, error: `Accounts share an identifier: "${shared.join('"; "')}".` };
+  }
+  const sharedNumbers = sharedKeys(accounts, accountNumberKeys);
+  if (sharedNumbers.length > 0) {
+    return {
+      ok: false,
+      error: `Accounts share an account number: "${sharedNumbers.join('"; "')}".`,
+    };
   }
   return { ok: true, value: { accounts } };
 }

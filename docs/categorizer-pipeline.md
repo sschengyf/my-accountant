@@ -1,6 +1,6 @@
 # Categorizer pipeline
 
-How the categorizer decides, for each bank statement row, whether it is a transfer, which category it has, or that you should review it. Code is in `packages/js-bank-statement-categorizer/src/`. This describes stage 2a: the pipeline is used by evaluation only; `/upload` still calls ONNX directly until stage 3.
+How the categorizer decides, for each bank statement row, whether it is a transfer, which category it has, or that you should review it, and which rows are output at all. Code is in `packages/js-bank-statement-categorizer/src/`. This describes stage 2b: the pipeline and the batch step are used by evaluation only; `/upload` still calls ONNX directly until stage 3.
 
 ## Data flow
 
@@ -21,14 +21,14 @@ flowchart LR
     accounts[accounts.json<br/>accounts, notes, identifiers]
     categories[categories.json<br/>allowed categories, aliases]
   end
-  subgraph pipeline [Pipeline, per statement]
-    stmt[Statement CSV + account] --> parse[core parser<br/>Payee, Memo, Tran Type,<br/>counterpartyAccount] --> classify[classifyTransactions]
+  subgraph pipeline [Batch: one or more statements]
+    stmt[Statement CSVs] --> identify[identifyStatement<br/>account number → account, bank] --> parse[core parser<br/>Payee, Memo, Tran Type,<br/>counterpartyAccount] --> classify[classifyTransactions<br/>per statement] --> transfers[decideTransfers<br/>across the batch]
   end
   accounts --> classify
   categories --> classify
   history --> classify
   models --> classify
-  classify --> out[one result per row:<br/>category / transfer / review]
+  transfers --> out[per row: output a category /<br/>transfer / review, or leave out]
 ```
 
 `refresh-history` runs the labeller and `build-history` in one command.
@@ -39,7 +39,9 @@ Layers run in order; the first one that decides wins. Rows nobody decided go to 
 
 ```mermaid
 flowchart TD
-  tx[Transaction] --> rules{1. Account rules<br/>identifiers of other accounts<br/>found in this row?}
+  tx[Transaction] --> bank{0. Interest or<br/>withholding tax?}
+  bank -->|yes| c0([Interest / Taxes, source bank-rule])
+  bank -->|no| rules{1. Account rules<br/>identifiers of other accounts<br/>found in this row?}
   rules -->|exactly one account| t1([Transfer, source account-rule])
   rules -->|several accounts| r1([Review: rule-multiple-accounts])
   rules -->|none| hist{2. History<br/>this account + merchant key}
@@ -62,7 +64,8 @@ flowchart TD
 
 Why this order:
 
-- **Rules first**: they are your own knowledge (account numbers, fixed transfer texts) and exact, so they beat statistics.
+- **Interest and tax first**: the banks write these rows themselves in a fixed format, so they are certain; the ledger never recorded them, so neither history nor the classifier knows them.
+- **Rules next**: they are your own knowledge (account numbers, fixed transfer texts) and exact, so they beat statistics.
 - **History second**: for merchants seen before, the past label in the same account is right about 93-100% of the time, far better than the model.
 - **Transfer-only Tran Types before the classifier**: ONNX has no "transfer" class, so a transfer sent to it always comes back as spending. Better to ask you.
 - **Review instead of guessing**: a wrong category silently enters MoneyWiz; a review row costs you one look.
@@ -79,6 +82,17 @@ payeeKey(Payee)                      "Mock Store 1234"  → "mock store"
 - `payeeKey`: lower case, digits and `*#` removed, single spaces, so branch numbers and card references do not split one merchant.
 - The counterparty account is added because one Kiwibank payee name covers both mortgage payments and transfers between your Kiwibank accounts. ASB and ANZ give no counterparty account, so their keys are the payee key alone.
 - History is kept per account: the same merchant can be `Company cost` in the company account and `Dining/Eating Out` in a personal one.
+
+## 0. Interest and withholding tax
+
+`src/bank-rules/`: by Tran Type, which the three banks never share, so the bank is not needed.
+
+| Row             | Tran Type                                                                                                       | Direction | Category   |
+| --------------- | --------------------------------------------------------------------------------------------------------------- | --------- | ---------- |
+| Interest        | `Credit Interest Paid` (ANZ), `INTEREST CREDIT` (Kiwibank), `INT` (ASB)                                         | in        | `Interest` |
+| Withholding tax | `Withholding Tax` (ANZ), `IRD WITHHOLDING TAX` (Kiwibank), `DEBIT` with "interest" and "tax" in the payee (ASB) | out       | `Taxes`    |
+
+A row in the wrong direction falls through to the next layers. The two categories are constants, checked against `categories.json` like any other result.
 
 ## 1. Account rules
 
@@ -98,6 +112,7 @@ flowchart TD
   res -->|none| next([Next layer: history])
 ```
 
+- The counterparty account is compared only with identifiers that are an account number (digits, spaces and dashes only), as a whole number (`normalizeAccountNumber`: a leading 0 dropped from an 8-digit account part and a 3-digit suffix, so `-001` and `-01` match). Text is never normalised that way: in free text it is unclear where a number ends. When a statement writes a number with another suffix, add that form as a second identifier.
 - The counterparty account (Kiwibank only) wins because it is an exact match, while text is a substring: money from an ASB sub-account arrives with the sub-account's number but the main account's holder name.
 - Spaces and dashes are ignored because banks format account numbers differently: ASB's internal transfers write `12-3456- 1234567-00` (made-up digits) with an extra space.
 - Text identifiers are substrings with spaces removed, so word boundaries do not count: `to savings` also matches `AUTO SAVINGS PLAN`. A match is a transfer outright, so keep text identifiers long and specific; account numbers are safest.
@@ -142,13 +157,38 @@ ONNX model per bank (`models/<bank>_transaction_classifier.onnx`), trained by `t
 
 Every row gets one result:
 
-| Result   | Source                      | Carries                                          |
-| -------- | --------------------------- | ------------------------------------------------ |
-| category | `history` or `onnx`         | the category; for history, how many rows back it |
-| transfer | `account-rule` or `history` | the other account                                |
-| review   | `review`                    | the reason, and a suggested category or accounts |
+| Result   | Source                                 | Carries                                          |
+| -------- | -------------------------------------- | ------------------------------------------------ |
+| category | `bank-rule`, `history` or `onnx`       | the category; for history, how many rows back it |
+| transfer | `account-rule`, `history` or `pairing` | the other account                                |
+| review   | `review`                               | the reason, and a suggested category or accounts |
 
-How results become MoneyWiz CSV rows (`[Review]` descriptions, transfers in one direction only) is stage 2b and 3.
+How results become MoneyWiz CSV rows (`[Review]` descriptions) is stage 3; which rows are output is below.
+
+## Which statement is which account
+
+`src/statements/identifyStatement` reads every account number a statement names (core `statementAccountNumbers`): the ASB line `Bank ..; Branch ..; Account ..`, Kiwibank's `Account number` column (one value on every row, or the file fails) and the start of the file name (ANZ has the number only there, so upload ANZ files with the name the bank gave them). These are compared with the `accountNumber` of accounts that have a `bank`, as `normalizeAccountNumber`. Exactly one account must match; its `bank` picks the parser. A file that matches none or several is not processed; the error never quotes the number.
+
+## Transfers across the batch
+
+After every statement is classified, `src/transfers/decideTransfers` looks at the whole batch. MoneyWiz creates the other side of a transfer itself, and books it twice when the two sides have different dates, so **a transfer between two uploaded accounts is output on the outgoing side only**, whether or not the other side is in the same batch. Uploaded accounts are those with a `bank` in `accounts.json`. Without `accounts.json` they are unknown: no incoming row is left out, and incoming transfers go to review (`uploaded-accounts-unknown`).
+
+```mermaid
+flowchart TD
+  row[Row] --> pair{Same-batch pair?<br/>other uploaded account, opposite amount,<br/>≤ 3 days, one side already points<br/>to the other's account}
+  pair -->|outgoing side| po([Output as transfer to the other account])
+  pair -->|incoming side| pi([Left out])
+  pair -->|no| dir{Amount}
+  dir -->|out| oo([Output as classified:<br/>transfer, review or category])
+  dir -->|in| sure{Transfer, or rules hit,<br/>and every account named<br/>is uploaded?}
+  sure -->|yes| li([Left out])
+  sure -->|no| io([Output as classified:<br/>a transfer from a broker, review or income])
+```
+
+- Each row pairs once. Pairs 0 days apart are made first, then 1, 2 and 3 days, so an earlier outgoing row never takes the only partner of a later one; within a gap, outgoing rows go by date. Equal candidates in one account give the same result, and the earliest is taken; candidates in different accounts pair nothing, and each side falls back to the rules below.
+- A decided transfer (not a review) only pairs with the account it names, so an exact counterparty or rule match is never replaced. A paired outgoing row that was a review or a category becomes a transfer to the other account, with source `pairing`.
+- Leaving out an incoming row relies on the other account's outgoing row reaching MoneyWiz as a transfer (recognised, or changed by you from review). Stage 3 lists the rows left out, by account, in the processing summary.
+- An incoming row in review stays in the output (for example a history transfer seen once), so a real income is never dropped silently: you delete it if the other side was imported.
 
 ## When files are missing
 
@@ -168,5 +208,5 @@ The categorizer logs the state of the three files at startup.
 
 Thresholds are constants in `pipeline/thresholds.ts` (history 0.6, ONNX 0.5, chosen on 2026-11-22), set from `eval-all`:
 
-- **Time split**: train on rows up to a cutoff date, test on the last two months. History is built from the training rows only; rules use the real `accounts.json`; the full pipeline runs. Reports accuracy per source, review reasons and transfer errors, plus a sweep over history thresholds.
+- **Time split**: train on rows up to a cutoff date, test on the last two months. History is built from the training rows only; rules use the real `accounts.json`; the full pipeline runs. Reports accuracy per source, review reasons and transfer errors, plus a sweep over history thresholds. All banks' test rows then run as one batch for the transfer report.
 - **Merchant split**: 25% of merchant keys are held out entirely, to measure the classifier on merchants it has never seen. Includes a sweep over ONNX thresholds.

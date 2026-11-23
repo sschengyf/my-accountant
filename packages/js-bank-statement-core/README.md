@@ -14,7 +14,7 @@ if (isBank(bank)) {
 }
 ```
 
-Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` and `daysBetween` (amounts and calendar dates), `formatCategory` / `normalizeCategory` / `parseCategoriesConfig` (categories), `merchantKey` / `payeeKey` / `accountDigits` (merchant key) and `LABELLED_COLUMNS` / `formatLabelled` / `parseLabelled` / `labelledTransaction` / `labelledMerchantKey` (the labelled CSV the labeller writes and evaluation reads).
+Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` and `daysBetween` (amounts and calendar dates), `formatCategory` / `normalizeCategory` / `parseCategoriesConfig` (categories), `merchantKey` / `payeeKey` / `accountDigits` (merchant key), `normalizeAccountNumber` / `statementAccountNumbers` (account numbers) and `LABELLED_COLUMNS` / `formatLabelled` / `parseLabelled` / `labelledTransaction` / `labelledMerchantKey` (the labelled CSV the labeller writes and evaluation reads).
 
 ## Parsing rules
 
@@ -35,6 +35,7 @@ Also exported: `parseCsv` / `readRecords` / `formatCsv` (CSV), `amountToCents` a
 - `parseCategoriesConfig(json)`: validates `config/categories.json` (`{ categories: [{ name, description? }], aliases: { old: current } }`): names unique, alias targets exist, no alias shadows a category.
 - `payeeKey`: lower case, digits and `*#` removed, single spaces.
 - `merchantKey`: the payee key, then the counterparty account's digits when the transaction has one (Kiwibank), so one payee name used for mortgage payments and for transfers gives different keys. `accountDigits` keeps only the digits of an account number, so dashes do not matter.
+- `normalizeAccountNumber`: a whole account number for comparing, digits only with a 3-digit suffix starting with 0 cut to 2 (`-001` and `-01` match). Only for strings that are a whole account number, never free text. `statementAccountNumbers(text, fileName)` lists every account number a statement names: ASB's metadata line, Kiwibank's `Account number` column (fails when it holds more than one) and the start of the file name (ANZ and Kiwibank name exported files after the account).
 
 ## Commands
 

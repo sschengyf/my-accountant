@@ -31,6 +31,20 @@ describe('matchAccounts', () => {
     ).toEqual(['Mock Savings']);
   });
 
+  it('matches the counterparty account with a 2- or 3-digit suffix', () => {
+    const suffixed = [{ moneyWizName: 'Mock Savings', identifiers: ['00-0000-0000001-01'] }];
+    expect(
+      matchAccounts(transaction('Mock Bank', '', '00-0000-0000001-001'), 'Mock Everyday', suffixed),
+    ).toEqual(['Mock Savings']);
+  });
+
+  it('compares only identifiers that are account numbers with the counterparty account', () => {
+    const withText = [{ moneyWizName: 'Mock Savings', identifiers: ['card 0000000000001'] }];
+    expect(
+      matchAccounts(transaction('Mock Bank', '', '0000000000001'), 'Mock Everyday', withText),
+    ).toEqual([]);
+  });
+
   it('needs the whole counterparty account to match', () => {
     expect(
       matchAccounts(transaction('Mock Bank', '', '00-0000-0000001-99'), 'Mock Everyday', accounts),

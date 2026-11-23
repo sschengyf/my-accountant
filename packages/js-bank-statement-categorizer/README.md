@@ -14,7 +14,7 @@ Pass the bank and the MoneyWiz account via query parameters when calling `POST /
 
 ## Classification pipeline
 
-`src/pipeline/` classifies a statement in layers: account rules (`config/accounts.json` identifiers), history per account and merchant key (`DATA_DIR/history.json`), then ONNX for the rest; anything uncertain goes to review. For now only evaluation uses it; `/upload` still calls ONNX directly until stage 3. See [`docs/categorizer-pipeline.md`](../../docs/categorizer-pipeline.md) for the flow, and `config/accounts.example.json` for the accounts format. Thresholds are constants in `src/pipeline/thresholds.ts` (history 0.6, ONNX 0.5), chosen with `eval-all`.
+`src/pipeline/` classifies a statement in layers: interest and withholding tax (`src/bank-rules/`, fixed Tran Types), account rules (`config/accounts.json` identifiers), history per account and merchant key (`DATA_DIR/history.json`), then ONNX for the rest; anything uncertain goes to review. `src/batch/` runs it over several statements at once and then decides transfers across the batch (`src/transfers/`): transfers between uploaded accounts are output on the outgoing side only, with same-batch pairing. `src/statements/` tells which uploaded account a statement belongs to, by the account number in it (ASB header, Kiwibank column, the bank's original file name for ANZ). For now only evaluation uses the batch; `/upload` still calls ONNX directly until stage 3. See [`docs/categorizer-pipeline.md`](../../docs/categorizer-pipeline.md) for the flow, and `config/accounts.example.json` for the accounts format (an account with a `bank` needs an `accountNumber` for its statements to be identified). Thresholds are constants in `src/pipeline/thresholds.ts` (history 0.6, ONNX 0.5), chosen with `eval-all`.
 
 ## History
 
@@ -42,7 +42,9 @@ yarn workspace js-bank-statement-categorizer eval <split|train|evaluate>
 - **train** runs `packages/transaction-modeller/train.py` in the modeller container for each split and bank, writing `<bank>/model/`. A bank that fails to train is reported and the others go on. The container runs as uid 1000: fine with Docker Desktop; on a Linux host with another uid, make `data/eval` writable by uid 1000.
 - **evaluate** writes `DATA_DIR/eval/report.json` and prints tables per bank and account (time is measured per bank). The report holds counts and account names only. The eval CLI runs with ts-node and is left out of the production build.
   - time split: the full pipeline, with history built from the training rows only and the real `config/accounts.json`; accuracy per source, review reasons, transfer errors, and a sweep over history thresholds (0.6 to 1.0);
-  - merchant split: the ONNX layer alone, with a sweep over ONNX thresholds (0 to 0.9).
+  - merchant split: the ONNX layer alone, with a sweep over ONNX thresholds (0 to 0.9);
+  - transfers: every bank's time-split test rows as one upload batch, one statement per account. Reports outgoing transfers between uploaded accounts output to the right account, pairs, incoming transfers output as review or booked twice, and incoming rows left out (those that are not ledger transfers are lost income);
+  - interest and tax rule: hits over every labelled-file row, by ledger label (rows the ledger never recorded are in no test set).
 
 Time split columns: overall accuracy (review counts as wrong; a transfer is correct only with the right account), spending accuracy, transfers recognised, transfers to the wrong account, transfers given a spending category, spending predicted as a transfer, and review count. Merchant split: accuracy over answered rows, review share and time per row.
 

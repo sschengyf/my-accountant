@@ -69,4 +69,49 @@ describe('formatReport', () => {
     expect(text).toMatch(/0\.8 \*\s+2\/4 \(50\.0%\)\s+100\.0%\s+1\s+0/);
     expect(text).toMatch(/0\.5 \*\s+1\/2 \(50\.0%\)\s+100\.0%\s+1\s+0/);
   });
+
+  it('prints the transfer report and the interest and tax rule counts', () => {
+    const text = formatReport({
+      info: { cutoff: '2026/09/06', seed: 42, testShare: 0.25, merchants: 0, testMerchants: 0 },
+      thresholds: { history: 0.6, onnx: 0.5 },
+      time: {},
+      merchant: {},
+      sweep: { history: {}, onnx: {} },
+      transfers: {
+        outgoing: 20,
+        outgoingRight: 19,
+        paired: 15,
+        incoming: 18,
+        incomingReview: 1,
+        incomingOutput: 0,
+        leftOut: 17,
+        leftOutTransfers: 17,
+      },
+      bankRule: { hits: 3, byLabel: { '(not in the ledger)': 2, Taxes: 1 } },
+    });
+    expect(text).toContain(
+      'outgoing: 19/20 output as a transfer to the right account (95.0%), 15 paired in the batch',
+    );
+    expect(text).toContain(
+      'incoming: 18; 1 output as review, 0 output as a category or transfer (would be booked twice)',
+    );
+    expect(text).toContain('left out: 17, of which 17 are transfers in the ledger (0 lost income)');
+    expect(text).toContain(
+      'Interest and tax rule (all labelled rows): 3 hits; (not in the ledger) 2, Taxes 1',
+    );
+  });
+
+  it('says why the interest and tax rule was not counted', () => {
+    const text = formatReport({
+      info: { cutoff: '2026/09/06', seed: 42, testShare: 0.25, merchants: 0, testMerchants: 0 },
+      thresholds: { history: 0.6, onnx: 0.5 },
+      time: {},
+      merchant: {},
+      sweep: { history: {}, onnx: {} },
+      bankRule: { error: 'data/labelled not found. Run the labeller first.' },
+    });
+    expect(text).toContain(
+      'Interest and tax rule: not counted: data/labelled not found. Run the labeller first.',
+    );
+  });
 });
