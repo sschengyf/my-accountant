@@ -53,7 +53,7 @@
 
 1. 转账不再被分到消费类别，而是填入 MoneyWiz 的 `Transfers` 列；拿不准的转账标为待确认。
 2. 已知商户直接查历史，准确率接近查表上限。
-3. 新商户由本地 LLM（Ollama `qwen3.6:35b`，与 categorizer 在同一台电脑）分类，自训练 ONNX 作为降级兜底。
+3. 新商户由自训练 ONNX 和本地 LLM（Ollama `qwen3.6:35b`，与 categorizer 在同一台电脑）一起判断：两者一致，或 ONNX 有把握而 LLM 没有提出别的有把握的答案，才采用；否则待确认，附上两者的建议（2026-11-24 改，原为 LLM 主分类、ONNX 兜底，见阶段 4 评估结果）。
 4. 拿不准的交易明确标为“待确认”，而不是硬猜。
 5. 有一个可重复运行的评估脚本，每次改动都能用数字比较。
 6. **随时处理、一次导入**：任何时候上传一个或多个账户、任意日期范围的流水，生成**一个** CSV，在 MoneyWiz 导入一次；账户间转账不重复、不需要手动修改，两边分在不同批次上传也一样；与已导入的交易重叠也没关系（由 MoneyWiz 的重复检测处理）。
@@ -78,9 +78,9 @@ flowchart TD
   H -->|见过但不一致| Q
   H -->|没见过| G{"Tran Type<br/>只会是转账？"}
   G -->|是| Q
-  G -->|否| M["3. 分类器<br/>Ollama → 失败或超时则 ONNX"]
-  M -->|合法且置信| MC["预测类别"]
-  M -->|非法 / 不确定 / 都失败| Q["4. 待确认"]
+  G -->|否| M["3. ONNX 和 Ollama<br/>（Ollama 配置了才问）"]
+  M -->|一致，或 ONNX 有把握且 LLM 没有不同的有把握答案| MC["预测类别"]
+  M -->|有把握地不一致 / 都没把握 / 都失败| Q["4. 待确认<br/>附上两者的建议"]
   TR --> PAIR["5. 转账输出<br/>只输出转出一边"]
 ```
 
@@ -143,15 +143,15 @@ flowchart TD
    - **格式规范化**：`►` 转换为 ` > `、合并多余空格。labeller 输出只做这一级，因此 labeller 不需要读取任何配置。
    - **完整规范化**：格式规范化 + 应用 `categories.json` 别名。用于历史生成、**查表结果**、**所有分类器的输出**、评估时的标准答案，之后再与 `categories.json` 校验。这样改了类别名或别名之后，旧的历史和旧的 ONNX 模型也能对上。
 6. **历史查表**：`history.json` **按账户分开**，记录 账户 → 商户键 → 各类别（或转账账户）计数。训练和历史的账户来自 labeller 输出的 `Account` 列；线上来自 `/upload` 的 `account` 参数。`accounts.json` 正常但 `account` 缺失或不在其中时，跳过历史层和规则层并在处理汇总中警告；`accounts.json` 本身缺失或校验失败时，只跳过规则层，历史层仍按账户名查（同样警告）。多数占比 ≥ 阈值（初定 0.8，由评估调整）才采用。见过但占比不够的商户（例如同一家餐厅在公司账户里有时记 `Company cost`、有时记 `Dining/Eating Out`）作为待确认，附上占比最高的类别作为建议，不交给分类器：分类器学的是同一批数据，也分不清公私（2026-11-19 决定）。由 `build-history` 脚本从 labeller 输出生成：原子写入；遇到 `categories.json` 中不存在的类别时列出来。
-7. **分类器接口**：`Classifier` 接口，实现 `OllamaClassifier` 和 `OnnxClassifier`；调用方只依赖接口。`OLLAMA_URL`、`OLLAMA_MODEL` 来自环境变量，未配置时只用 ONNX。
+7. **分类器接口**：`Classifier` 接口，实现 `OllamaClassifier` 和 `OnnxClassifier`；调用方只依赖接口。第 3 层由一个分类器（ONNX）和一个可选的第二意见（Ollama）组成。`OLLAMA_URL`、`OLLAMA_MODEL` 来自环境变量，未配置时只用 ONNX。
 8. **Ollama 调用**：
    - `/api/chat`，输出 `{ category, confident }`，`temperature: 0`，关闭思考模式。原定用 JSON schema 约束输出，但本机模型不支持结构化输出，改为提示里要求 JSON、严格解析（2026-11-23，见阶段 4 实现细节）。
    - 提示包含类别列表、类别说明、该账户的 `notes`、每个类别几个**同一账户**的历史商户例子（只取自构建历史所用的数据，只用 `Payee`，不带商户键里的对方账号），以及交易的商户、去掉数字后的 Memo、类型、金额。不含账号、日期。
    - 同一份文件内**按商户键去重**后再调用，结果套用到该商户的所有交易。
    - 单次请求超时 30 秒，整份文件总截止时间 3 分钟（均可由环境变量配置）。超过截止时间后剩下的交易走 ONNX。不重试，失败即降级。
    - 初版逐个商户串行请求（Ollama 同时也在服务简报 agent），太慢再考虑批量。
-9. **输出不可信**：分类器返回的类别经规范化后不在 `categories.json` 中或 `confident: false` → 待确认；回复格式不对算调用失败，降级到 ONNX（2026-11-23）。商户名等外部文本只作为数据放进提示。
-10. **失败降级**：Ollama 超时或出错 → ONNX；ONNX 也失败 → 待确认。单笔失败不影响整份文件。
+9. **输出不可信**：分类器返回的类别经规范化后不在 `categories.json` 中 → 不采用；LLM 的答案不单独采用：与 ONNX 的类别相同才采用，有把握地不同则让 ONNX 有把握的答案也进待确认；回复格式不对算没有答案（2026-11-24）。商户名等外部文本只作为数据放进提示。
+10. **失败降级**：Ollama 超时、出错或没有配置 → 和只用 ONNX 一样；ONNX 失败 → LLM 的答案只作为待确认的建议。单笔失败不影响整份文件。
 11. **待确认在 CSV 中的表示**：`Category` 留空，建议写入 `Description`（MoneyWiz 会导入并导出这一列；现有 CSV 中它一直为空），内容用英文、只用 ASCII 字符，以 `[Review]` 开头，例如 `[Review] Suggested: Food & Dining > Groceries (history 72%)`、`[Review] Possible transfer -> ANZ go / ASB Budget (change to transfer)`。导入后这些交易显示为 No Category，可在 MoneyWiz 中搜索 `[Review]` 找到，由你手动处理。不新增 MoneyWiz 不认识的列：`Probability`、`Source` 等调试信息只放在处理汇总和评估报告中。拿不准的转入也作为待确认行输出（如 `[Review] Possible transfer from ANZ go (delete if imported from ANZ go)`）：宁可让你删一笔，也不静默丢掉一笔真实收入。处理方式：在 MoneyWiz 里搜索 `[Review]`，改类别（或删除），再删掉 `Description` 中的提示；重新导入改不了已导入交易的类别。
 12. **评估方法**：两个评估集，各有用途：
     - **时间切分**：以数据中最晚的交易日期为准（不读系统时钟），最后 2 个月为测试集，之前的数据用于构建历史和训练。测**端到端**：总体准确率、各层覆盖率和准确率、转账识别、转账被误分为消费类别的笔数、被规则误判为转账的笔数。ANZ 测试集只有约 54 笔，数字只作参考。
@@ -510,7 +510,7 @@ flowchart LR
 ### 阶段 4：本地 LLM 分类器
 
 1. `Classifier` 接口，`OllamaClassifier` 实现（JSON schema、输出规范化与校验、按商户键去重、单次超时与总截止时间）。
-2. 降级链：Ollama → ONNX → 待确认。
+2. 第 3 层组合：ONNX 和 Ollama 一起判断，规则见“第 3 层组合”（2026-11-24 改，原为降级链 Ollama → ONNX → 待确认）。
 3. 在商户分组测试集上比较 ONNX 与 Ollama，并跑一次时间切分看端到端结果。
 
 **实测**（2026-11-23，本机 Ollama 0.40.3，`qwen3.6:35b` nvfp4，MLX runner，64 GB 内存；只用虚构交易）
@@ -525,32 +525,64 @@ flowchart LR
 - **回复格式**：不用 `format`；系统提示要求只回 `{"category": "...", "confident": true|false}`。解析容忍前后空白和 Markdown 代码块，其余都算格式错误。备选（未采用）：换成同一模型的 GGUF 版本以支持 schema（另需约 20 GB）；评估中格式错误超过 2% 时再考虑。阶段 4 只用已有的 `qwen3.6:35b`（2026-11-24 决定），比较其他模型见 Backlog。
 - **分类器接口**（`src/classifiers/`）：
   - `classify(transactions, context)`：`ClassifyContext = { account, notes?, categories, examples }`，`examples` 是类别 → 商户名。由流水线从配置和历史生成（纯函数）；ONNX 忽略它。
-  - 每笔的结果可以缺：`predictions: (ClassifierPrediction | undefined)[]`。缺表示这个分类器没给出结果（超时、截止、连接失败、格式错误），交给降级链的下一个分类器。整体失败仍返回 `{ ok: false, error }`。
-  - `ClassifierPrediction` 带来源：ONNX 是 `{ source: 'onnx', category, probability }`，按阈值判断；Ollama 是 `{ source: 'llm', category, confident }`，`confident: false` → 待确认。
-  - `fallbackClassifier(primary, fallback)`：先调用 primary，缺的交易一次交给 fallback；两者都没有结果 → 待确认（`classifier-failed`）。
-  - `Source` 加 `llm`，处理汇总的来源计数随之出现 `llm`。待确认文字：`[Review] Suggested: <类别> (llm, unsure)`。
+  - 每笔的结果可以缺：`predictions: (ClassifierPrediction | undefined)[]`。缺表示这个分类器没给出结果（超时、截止、连接失败、格式错误）。整体失败仍返回 `{ ok: false, error }`。
+  - `ClassifierPrediction` 带来源：ONNX 是 `{ source: 'onnx', category, probability }`；Ollama 是 `{ source: 'llm', category, confident }`。
+- **第 3 层组合（方案 C，2026-11-24）**，在 `src/pipeline/`（纯函数决定每笔的结果）。每个账户的待分类交易一次交给 ONNX，一次交给 Ollama（配置了才问；按商户去重）。两者的类别都经完整规范化并校验，不在 `categories.json` 中的当作没有答案。ONNX“有把握”指概率达到阈值，LLM“有把握”指 `confident: true`：
+
+  | ONNX | LLM | 结果 |
+  |---|---|---|
+  | 有把握 | 没有答案、没把握或类别相同 | 采用 ONNX（`onnx`） |
+  | 有把握 | 有把握、类别不同 | 待确认（`classifiers-disagree`） |
+  | 没把握或没有答案 | 有把握、类别与 ONNX 相同 | 采用（`llm`，表示 ONNX 没把握、LLM 给出同一类别） |
+  | 没把握或没有答案 | 其他 | 待确认（`low-confidence`；两者都没有答案时 `classifier-failed`） |
+
+  - 待确认的建议最多两条，LLM 的在前，类别相同时合成一条：`[Review] Suggested: Leisure > Fitness/Sport (llm) / Food & Dining > Dining/Eating Out (onnx 60%)`，`(llm, unsure)`，`(llm, unsure; onnx 40%)`。
+  - 没配置 Ollama、Ollama 不可用或超过截止时间 → 结果与只用 ONNX 完全相同，处理汇总里有警告。
+  - 第 3 层的依赖由调用方按银行提供：`{ classifier: ONNX, secondOpinion?: Ollama }`；Ollama 在一次上传内共用（去重和截止时间按整次上传）。
+  - `Source` 加 `llm`，处理汇总的来源计数随之出现 `llm`。
 - **`OllamaClassifier`**（`src/classifiers/ollama/`）：
   - 提示（纯函数）：系统提示 = 说明 + 类别列表 + 该账户的 `notes` + 例子；用户消息 = 一笔交易的 JSON `{ payee, memo（去掉数字）, type, amount }`，不含账号、日期。同一账户的系统提示不变，Ollama 能复用前缀缓存。
-  - 例子：取自 `history.json` 中该账户的类别计数，每个类别取笔数最多的 3 个商户，只用商户键的 payee 部分（不带对方账号）。`categories.json` 目前没有类别说明，11 个账户有很短的 `notes`。
+  - 例子：取自 `history.json` 中该账户的类别计数，每个类别取笔数最多的 3 个商户，只用商户键的 payee 部分（不带对方账号）。
+  - 类别说明（`categories.json` 的 `description`）写在类别列表里，账户 `notes` 单独一行。说明由你维护；初稿（23 个易混类别和 ASB Functor 的 notes）在 `agent-context/llm-descriptions-draft.json`。
   - 请求：`POST {OLLAMA_URL}/api/chat`，`stream: false`、`think: false`、`temperature: 0`；用 Node 内置 `fetch` 和 `AbortSignal.timeout`，不加依赖。
-  - 同一次上传内按（账户，商户键）去重，串行请求。单次超时 30 秒；**总截止时间按整次上传计算**（不是每个文件），默认 3 分钟，时钟注入以便测试；截止后剩下的商户交给 ONNX。
+  - 同一次上传内按（账户，商户键）去重，串行请求。单次超时 30 秒；**总截止时间按整次上传计算**（不是每个文件），默认 3 分钟，时钟注入以便测试；截止后剩下的商户只用 ONNX 的结果。
   - 连接失败（拒绝连接、找不到主机）后，本次上传不再请求 Ollama；超时和格式错误只影响那一个商户。不重试。
   - 类别经完整规范化后不在 `categories.json` 中 → 待确认（`invalid-category`）。
 - **配置**：`OLLAMA_URL` 和 `OLLAMA_MODEL` 都设置才启用，否则只用 ONNX；`OLLAMA_TIMEOUT_MS`（默认 30000）、`OLLAMA_DEADLINE_MS`（默认 180000）。启动日志只写是否启用和模型名；启动时不探测 Ollama（它可能稍后才启动）。
 - **每次请求重新读取配置**：设计决定 3 写的是 `notes` “随时可改，下次请求生效”，但阶段 3 的服务只在启动时读取一次。改为每次上传重新读取 `config/` 和 `history.json`（都很小）；读取失败照旧按缺失或校验失败降级。
-- **处理汇总和日志**：警告 `Ollama unavailable: N merchants classified by ONNX.`、`Ollama deadline reached: N merchants classified by ONNX.`、`Ollama gave N unreadable replies.`。日志只记计数和耗时；提示、商户名、回复原文都不进日志。
-- **评估**：设置了 `OLLAMA_URL` / `OLLAMA_MODEL` 时，`eval-all` 在商户分组测试集上同时跑 Ollama（例子取自只用训练商户构建的历史），按账户报告 Ollama 与 ONNX 的准确率（不含待确认）、待确认比例、格式错误数、平均和总耗时；时间切分用 Ollama → ONNX 跑一次端到端。没有设置时照旧，报告注明 Ollama 未评估。
-- **测试**：模拟 `fetch`，覆盖合法回复、代码块包裹、非法类别、格式错误、HTTP 错误、超时、连接失败后不再请求、总截止时间、同一商户只请求一次、降级链合并结果。
+- **处理汇总和日志**：警告 `Ollama unavailable: N merchant(s) of <账户> not classified by Ollama.`、`Ollama deadline reached: …`、`Ollama timed out on N merchant(s) of <账户>.`、`Ollama gave N unreadable replies for <账户>.`。日志只记计数和耗时；提示、商户名、回复原文都不进日志。
+- **评估**：设置了 `OLLAMA_URL` / `OLLAMA_MODEL` 时，`eval-all` 在商户分组测试集上另外报告：Ollama 单独（比较模型用）和组合后的结果，按账户给出对 / 错 / 待确认、待确认行中任一建议正确的笔数、格式错误数、平均和总耗时；时间切分用组合规则跑一次端到端。没有设置时照旧，报告注明 Ollama 未评估。
+- **测试**：模拟 `fetch`，覆盖合法回复、代码块包裹、非法类别、格式错误、HTTP 错误、超时、连接失败后不再请求、总截止时间、同一商户只请求一次；组合规则覆盖上表每一行，以及 LLM 非法类别、ONNX 失败、没有第二意见；待确认文字覆盖一条、两条和合成一条的建议。
+
+**评估结果**（2026-11-24，商户分组测试集，对 / 错 / 待确认的行数；沿用 2026-11-23 的切分和 ONNX 模型）
+
+| | ANZ go（183） | ASB Functor（571） | Kiwibank free-up（86） |
+|---|---|---|---|
+| 只用 ONNX | 151 / 9 / 23 | 178 / 27 / 366 | 73 / 6 / 7 |
+| 只用 Ollama，没有类别说明 | 47 / 38 / 98 | 424 / 126 / 21 | 4 / 79 / 3 |
+| 只用 Ollama，加类别说明初稿 | 26 / 39 / 118 | 436 / 88 / 47 | 73 / 4 / 9 |
+| ONNX 没把握时采用有把握的 LLM 答案（方案 B） | 152 / 25 / 6 | 447 / 119 / 8 | 73 / 6 / 7 |
+| A+：ONNX 有把握用 ONNX，没把握时两者一致才采用 | 151 / 13 / 19 | 275 / 37 / 262 | 73 / 6 / 7 |
+
+- 原决策规则（Ollama 准确率比 ONNX 高 10 个百分点且待确认 ≤ 20%）三家银行都没达到。
+- LLM 的错误大多是你的记账习惯：`Housing > Mortgage` 判成 `Mortgage lump sum`（Kiwibank 73 笔，同一商户），`Company cost` 判成 `Digital > Apps`，`Groceries` 判成 Dining。类别说明能改善一部分（Kiwibank 的错误从 79 笔降到 4 笔）。
+- ONNX 没把握的行上：ASB 369 笔中 LLM 的类别对了 269 笔（ONNX 自己的最佳猜测对了 119 笔）；两者相同的 107 笔中 97 笔是对的。ANZ 这类行只有 23 笔，LLM 只对了 1 笔。
+- 速度：每个商户 0.3–0.5 秒；约 200 个商户没有一个回复无法解析。
+- A+ 的问题：待确认行只写 LLM 的建议时，ANZ 建议正确的比例从 30% 降到 5%；ONNX 有把握却判错时不会问 LLM。
+- ONNX 有把握的行上，LLM 有把握地给出不同类别：ASB 26 笔（其中 ONNX 错 16 笔，LLM 对 11 笔），ANZ 33 笔（ONNX 错 7 笔），Kiwibank 0 笔。即“不一致就待确认”能拦下 23 笔悄悄判错，代价是 36 笔对的也要确认。
+- **用真实的新商户验证**（阶段 3 的两批 11/07–11/23 流水，88 笔，以 2026-11-24 导出的账本 `data/raw/moneywiz-latest.csv` 为标准答案，历史不刷新）：只用 ONNX 自动判对 51、判错 11，待确认中建议对 4、不对 3，转账 17 笔全对；A+ 几乎相同（52 / 11 / 3 / 3）。判错的 11 笔中 7 笔是健身房和服装，ONNX 有把握地判成 Dining；LLM 对这 7 笔都有把握，6 笔与账本相同，1 笔把 `Clothing > Accessories` 判成 `Clothing > Clothes`。
+- 结论：采用方案 C（2026-11-24 决定）：两者一起判断，有把握地不一致就待确认，建议两条都写。
 
 **验收标准**
 
-- 决策规则：在商户分组测试集上，Ollama 准确率（不含待确认）比 ONNX 高至少 10 个百分点，且待确认比例 ≤ 20%，则采用 Ollama 作为主分类器；否则记录数字，与你讨论下一步。结论（含是否保留 ONNX 及训练流程）写入本文件。
+- ~~决策规则：Ollama 准确率比 ONNX 高至少 10 个百分点，且待确认比例 ≤ 20%，则采用 Ollama 作为主分类器~~：没达到，结果和讨论见“评估结果”，改为方案 C（2026-11-24）。ONNX 和它的训练流程保留。
+- 方案 C 在商户分组测试集上，每家银行：自动采用部分的准确率（不含待确认）不低于只用 ONNX 时；悄悄判错的行数少于只用 ONNX 时（Kiwibank 可以相同）；待确认行中任一建议正确的比例不低于只用 ONNX 时。
 - 评估报告包含平均耗时和总耗时；一个月的流水在总截止时间内完成。
-- 关掉 Ollama 后服务仍能生成 CSV（降级到 ONNX），处理汇总中出现降级警告。
+- 关掉 Ollama 后服务仍能生成 CSV，结果与只用 ONNX 相同，处理汇总中出现警告。
 - 单元测试用模拟的 HTTP 响应覆盖：合法输出、非法类别、格式错误、超时、连接失败、总截止时间、去重。
 - 评估中 Ollama 的格式错误不超过 2%。
 - 你用真实的一个月流水跑一次，看结果。
-- 阶段 3 验收中被 ONNX 判错的新商家（健身房 → `Leisure > Fitness/Sport`，服装品牌 → `Clothing`，都被判成 Dining）由 Ollama 判对，或进入待确认。
+- 阶段 3 验收中被 ONNX 判错的新商家（健身房 → `Leisure > Fitness/Sport`，服装品牌 → `Clothing`，都被判成 Dining）：用阶段 3 的两批流水重跑（历史不刷新），这 7 笔都进待确认，建议里有账本中的类别或同一大类的类别；与账本对比，悄悄判错的行数少于只用 ONNX 时。
 
 ### 阶段 5：本地部署
 
