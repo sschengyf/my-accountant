@@ -10,7 +10,8 @@ export type BankResult<M> =
       ok: true;
       accounts: Record<string, M>;
       rows: number;
-      milliseconds: number; // ONNX inference over all test rows
+      milliseconds: number; // the classifier over all test rows (ONNX), or the whole run (Ollama)
+      requests?: number; // Ollama: one per account and merchant key
       warnings: string[];
     }
   | { ok: false; error: string };
@@ -27,6 +28,14 @@ export type EvalReport = {
   transfers?: TransferMetrics;
   // Interest and withholding tax rule over every labelled-file row, or why they were not read.
   bankRule?: BankRuleCounts | { error: string };
+  // When OLLAMA_URL and OLLAMA_MODEL are set: on the merchant split Ollama alone and as ONNX's
+  // second opinion; on the time split the whole pipeline with the second opinion.
+  ollama?: {
+    model: string;
+    merchant: Record<string, BankResult<MerchantMetrics>>;
+    combined: Record<string, BankResult<MerchantMetrics>>;
+    time: Record<string, BankResult<TimeMetrics>>;
+  };
 };
 
 const pct = (n: number, d: number) => (d === 0 ? '-' : `${((100 * n) / d).toFixed(1)}%`);
@@ -43,18 +52,26 @@ const table = (rows: string[][]) => {
 
 const indent = (lines: string[]) => lines.map((line) => `  ${line}`);
 
+const timing = (label: string, result: Extract<BankResult<unknown>, { ok: true }>) => {
+  const [per, unit] =
+    result.requests !== undefined ? [result.requests, 'merchant'] : [result.rows, 'row'];
+  const each = per === 0 ? 0 : result.milliseconds / per;
+  const count = result.requests !== undefined ? `, ${result.requests} merchants` : '';
+  return `${label} ${Math.round(result.milliseconds)} ms${count} (${each.toFixed(1)} ms/${unit})`;
+};
+
 function bankLines<M>(
   banks: Record<string, BankResult<M>>,
   header: string[],
   cells: (metrics: M) => string[],
   details: (metrics: M) => string[] = () => [],
+  label = 'ONNX',
 ): string[] {
   return Object.entries(banks).flatMap(([bank, result]) => {
     if (!result.ok) return [`${bank}: failed: ${result.error}`];
-    const perRow = result.rows === 0 ? 0 : result.milliseconds / result.rows;
     const accounts = Object.entries(result.accounts);
     return [
-      `${bank}: ${result.rows} test rows, ONNX ${Math.round(result.milliseconds)} ms (${perRow.toFixed(1)} ms/row)`,
+      `${bank}: ${result.rows} test rows, ${timing(label, result)}`,
       ...result.warnings.map((warning) => `  warning: ${warning}`),
       ...indent(table([header, ...accounts.map(([account, m]) => [account, ...cells(m)])])),
       ...accounts.flatMap(([account, m]) => details(m).map((line) => `  ${account}: ${line}`)),
@@ -131,44 +148,74 @@ function bankRuleLines(counts: EvalReport['bankRule']): string[] {
   ];
 }
 
+const TIME_HEADER = [
+  'account',
+  'rows',
+  'overall',
+  'spending',
+  'transfers ok',
+  'wrong account',
+  'as spending',
+  'wrongly transfer',
+  'review',
+];
+
+const timeCells = (m: TimeMetrics) => [
+  String(m.rows),
+  pct(m.correct, m.rows),
+  pct(m.spendingCorrect, m.spendingRows),
+  `${m.transfersRecognised}/${m.transferRows}`,
+  String(m.transfersWrongAccount),
+  `${m.transfersAsSpending} (${m.transfersAsSpendingTransferOnly} transfer-only type)`,
+  String(m.spendingAsTransfer),
+  String(m.review),
+];
+
+const MERCHANT_HEADER = [
+  'account',
+  'rows',
+  'right',
+  'wrong',
+  'accuracy',
+  'review',
+  'suggestion ok',
+];
+
+const merchantCells = (m: MerchantMetrics) => [
+  String(m.rows),
+  String(m.correct),
+  String(m.answered - m.correct),
+  pct(m.correct, m.answered),
+  `${m.review} (${pct(m.review, m.rows)})`,
+  `${m.suggestionCorrect}/${m.review}`,
+];
+
+function ollamaLines(ollama: EvalReport['ollama']): string[] {
+  if (!ollama) return ['', 'Ollama: not evaluated (set OLLAMA_URL and OLLAMA_MODEL).'];
+  return [
+    '',
+    `Ollama ${ollama.model} alone, merchant split (rows without an answer count as review):`,
+    ...bankLines(ollama.merchant, MERCHANT_HEADER, merchantCells, () => [], 'Ollama'),
+    '',
+    `ONNX and Ollama combined, merchant split:`,
+    ...bankLines(ollama.combined, MERCHANT_HEADER, merchantCells, () => [], 'Ollama'),
+    '',
+    `ONNX and Ollama combined, time split (whole pipeline; review counts as wrong):`,
+    ...bankLines(ollama.time, TIME_HEADER, timeCells, timeDetails, 'run'),
+  ];
+}
+
 export function formatReport(report: EvalReport): string {
   const { info, thresholds } = report;
   return [
     `Thresholds: history ${thresholds.history}, onnx ${thresholds.onnx}`,
     '',
     `Time split: test rows after ${info.cutoff} (review counts as wrong)`,
-    ...bankLines(
-      report.time,
-      [
-        'account',
-        'rows',
-        'overall',
-        'spending',
-        'transfers ok',
-        'wrong account',
-        'as spending',
-        'wrongly transfer',
-        'review',
-      ],
-      (m) => [
-        String(m.rows),
-        pct(m.correct, m.rows),
-        pct(m.spendingCorrect, m.spendingRows),
-        `${m.transfersRecognised}/${m.transferRows}`,
-        String(m.transfersWrongAccount),
-        `${m.transfersAsSpending} (${m.transfersAsSpendingTransferOnly} transfer-only type)`,
-        String(m.spendingAsTransfer),
-        String(m.review),
-      ],
-      timeDetails,
-    ),
+    ...bankLines(report.time, TIME_HEADER, timeCells, timeDetails),
     '',
     `Merchant split: ${info.testMerchants} of ${info.merchants} merchants in the test set (seed ${info.seed})`,
-    ...bankLines(report.merchant, ['account', 'rows', 'accuracy', 'review'], (m) => [
-      String(m.rows),
-      pct(m.correct, m.answered),
-      pct(m.review, m.rows),
-    ]),
+    ...bankLines(report.merchant, MERCHANT_HEADER, merchantCells),
+    ...ollamaLines(report.ollama),
     '',
     ...sweepLines(
       'History threshold (time split; answered = rows decided by history):',

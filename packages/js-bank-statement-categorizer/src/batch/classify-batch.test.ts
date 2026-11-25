@@ -38,10 +38,14 @@ const sources: PipelineSources = {
 };
 
 const income: Classifier = {
-  source: 'onnx',
+  name: 'onnx',
   classify: async (transactions) => ({
     ok: true,
-    predictions: transactions.map(() => ({ category: 'Income', probability: 0.9 })),
+    predictions: transactions.map(() => ({
+      source: 'onnx' as const,
+      category: 'Income',
+      probability: 0.9,
+    })),
   }),
 };
 
@@ -61,7 +65,9 @@ const savings = {
 
 describe('classifyBatch', () => {
   it('classifies each statement, then pairs transfers across the batch', async () => {
-    const result = await classifyBatch([everyday, savings], sources, () => income);
+    const result = await classifyBatch([everyday, savings], sources, () => ({
+      classifier: income,
+    }));
     expect(result.decisions).toEqual([
       [
         {
@@ -83,7 +89,7 @@ describe('classifyBatch', () => {
     const result = await classifyBatch(
       [savings],
       { ...sources, accounts: { status: 'missing' } },
-      () => income,
+      () => ({ classifier: income }),
     );
     expect(result.decisions[0].map((d) => d.output)).toEqual([true, true]);
   });

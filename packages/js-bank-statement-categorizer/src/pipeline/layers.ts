@@ -5,7 +5,7 @@ import type { ClassifierPrediction } from '../classifiers';
 import { Account } from '../config';
 import { History, lookupHistory } from '../history';
 import { checkCategory, normalizeWith } from './check-category';
-import { Classification, review } from './classification';
+import { CategorySuggestion, Classification, review } from './classification';
 import { MIN_HISTORY_TRANSFER_ROWS } from './thresholds';
 import { TRANSFER_ONLY_TRAN_TYPES } from './transfer-tran-types';
 
@@ -97,21 +97,76 @@ export function decideBeforeClassifier(
   return undefined;
 }
 
-// Layer 3: a classifier's prediction, normalised, checked and held to the threshold.
-export function fromClassifier(
+type Opinion =
+  | { ok: true; category: string; sure: boolean; suggestion: CategorySuggestion }
+  | { ok: false; review: Classification };
+
+// A prediction normalised and checked against categories.json, and whether the classifier is sure
+// of it: an ONNX probability at or above the threshold, or an LLM answer it is confident in.
+function opinion(
   prediction: ClassifierPrediction,
   categories: LayerContext['categories'],
-  threshold: number,
-): Classification {
-  const checked = checkCategory(prediction.category, categories, 'onnx', prediction.probability);
-  if (!checked.ok) return checked.review;
-  if (prediction.probability < threshold) {
-    return review('low-confidence', {
+  onnxThreshold: number,
+): Opinion {
+  const share = prediction.source === 'onnx' ? prediction.probability : undefined;
+  const checked = checkCategory(prediction.category, categories, prediction.source, share);
+  if (!checked.ok) return checked;
+  const sure =
+    prediction.source === 'onnx' ? prediction.probability >= onnxThreshold : prediction.confident;
+  return {
+    ok: true,
+    category: checked.category,
+    sure,
+    suggestion: {
       kind: 'category',
       category: checked.category,
-      share: prediction.probability,
-      from: 'onnx',
-    });
+      from: prediction.source,
+      ...(share !== undefined ? { share } : !sure && { unsure: true as const }),
+    },
+  };
+}
+
+// An opinion on its own: its category when the classifier is sure, otherwise review.
+const alone = (checked: Opinion): Classification =>
+  !checked.ok
+    ? checked.review
+    : checked.sure
+      ? { kind: 'category', category: checked.category, source: checked.suggestion.from }
+      : review('low-confidence', checked.suggestion);
+
+// One classifier's prediction: its category when it is sure, otherwise review.
+export const fromClassifier = (
+  prediction: ClassifierPrediction,
+  categories: LayerContext['categories'],
+  onnxThreshold: number,
+): Classification => alone(opinion(prediction, categories, onnxThreshold));
+
+// Layer 3 (stage 4, plan C): the classifier (ONNX) and the second opinion (the LLM) together.
+// A sure classifier stands unless the second opinion confidently names another category; an
+// unsure one stands when the second opinion confidently names the same. Anything else goes to
+// review with both suggestions, the second opinion's first; when the classifier gave no valid
+// answer its reason stays. Without a valid second opinion this is fromClassifier.
+export function combineOpinions(
+  classifier: ClassifierPrediction | undefined,
+  secondOpinion: ClassifierPrediction | undefined,
+  categories: LayerContext['categories'],
+  onnxThreshold: number,
+): Classification {
+  const first = classifier
+    ? opinion(classifier, categories, onnxThreshold)
+    : { ok: false as const, review: review('classifier-failed') };
+  const second = secondOpinion && opinion(secondOpinion, categories, onnxThreshold);
+  if (!second?.ok) return alone(first);
+  if (!first.ok) {
+    const reason = first.review.kind === 'review' ? first.review.reason : 'classifier-failed';
+    return review(reason, second.suggestion);
   }
-  return { kind: 'category', category: checked.category, source: 'onnx' };
+  if (first.sure) {
+    return second.sure && second.category !== first.category
+      ? review('classifiers-disagree', second.suggestion, first.suggestion)
+      : alone(first);
+  }
+  return second.sure && second.category === first.category
+    ? { kind: 'category', category: second.category, source: second.suggestion.from }
+    : review('low-confidence', second.suggestion, first.suggestion);
 }

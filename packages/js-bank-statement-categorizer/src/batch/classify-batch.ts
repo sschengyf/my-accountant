@@ -1,7 +1,7 @@
 import { Bank, Transaction } from 'js-bank-statement-core';
-import type { Classifier } from '../classifiers';
 import {
   classifyTransactions,
+  Layer3,
   PipelineResult,
   PipelineSources,
   Thresholds,
@@ -23,12 +23,12 @@ export function uploadedAccounts(
   );
 }
 
-// Classifies each statement with its bank's classifier, then decides the transfers across the
+// Classifies each statement with its bank's layer-3 classifiers, then decides the transfers across the
 // whole batch (design decision 16). Decisions come back per statement, in row order.
 export async function classifyBatch(
   batch: Statement[],
   sources: PipelineSources,
-  classifierFor: (bank: Bank) => Classifier,
+  layer3For: (bank: Bank) => Layer3,
   thresholds: Thresholds = THRESHOLDS,
 ): Promise<BatchResult> {
   const results: PipelineResult[] = [];
@@ -39,7 +39,7 @@ export async function classifyBatch(
         transactions,
         { account, bank },
         sources,
-        classifierFor(bank),
+        layer3For(bank),
         thresholds,
       ),
     );

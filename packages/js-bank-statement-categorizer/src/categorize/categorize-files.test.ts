@@ -18,39 +18,50 @@ const kiwibank = (...rows: string[]) =>
     ...rows,
   ].join('\n');
 
+const sources = {
+  accounts: loaded<AccountsConfig>({
+    accounts: [
+      {
+        moneyWizName: 'Mock Company',
+        bank: 'asb',
+        accountNumber: '12-3456-0000001-00',
+        identifiers: ['12-3456-0000001-00'],
+      },
+      {
+        moneyWizName: 'Mock Everyday',
+        bank: 'kiwibank',
+        accountNumber: '38-0000-0000002-00',
+        identifiers: ['38-0000-0000002-00'],
+      },
+    ],
+  }),
+  categories: loaded<CategoriesConfig>({
+    categories: [{ name: 'Groceries' }, { name: 'Interest' }],
+    aliases: {},
+  }),
+  history: { status: 'missing' } as const,
+};
+
 const deps = (calls: string[] = []): CategorizeDeps => ({
-  sources: {
-    accounts: loaded<AccountsConfig>({
-      accounts: [
-        {
-          moneyWizName: 'Mock Company',
-          bank: 'asb',
-          accountNumber: '12-3456-0000001-00',
-          identifiers: ['12-3456-0000001-00'],
+  loadSources: () => sources,
+  classifiersForUpload: () => ({
+    layer3For: (bank) => ({
+      classifier: {
+        name: 'onnx',
+        classify: async (transactions) => {
+          calls.push(bank);
+          return {
+            ok: true,
+            predictions: transactions.map(() => ({
+              source: 'onnx' as const,
+              category: 'Groceries',
+              probability: 0.9,
+            })),
+          };
         },
-        {
-          moneyWizName: 'Mock Everyday',
-          bank: 'kiwibank',
-          accountNumber: '38-0000-0000002-00',
-          identifiers: ['38-0000-0000002-00'],
-        },
-      ],
+      },
     }),
-    categories: loaded<CategoriesConfig>({
-      categories: [{ name: 'Groceries' }, { name: 'Interest' }],
-      aliases: {},
-    }),
-    history: { status: 'missing' },
-  },
-  classifierFor: (bank): Classifier => ({
-    source: 'onnx',
-    classify: async (transactions) => {
-      calls.push(bank);
-      return {
-        ok: true,
-        predictions: transactions.map(() => ({ category: 'Groceries', probability: 0.9 })),
-      };
-    },
+    warnings: [],
   }),
 });
 
@@ -137,7 +148,7 @@ describe('categorizeFiles', () => {
   it('cannot match statements without accounts.json', async () => {
     const without = {
       ...deps(),
-      sources: { ...deps().sources, accounts: { status: 'missing' as const } },
+      loadSources: () => ({ ...sources, accounts: { status: 'missing' as const } }),
     };
     const result = await categorizeFiles(
       [{ name: 'Export.csv', text: asb('2026/11/20,1,EFTPOS,,Mock Store,,-12.30') }],
@@ -186,9 +197,14 @@ describe('categorizeFiles', () => {
   it('reports a failing classifier as a warning and sends its rows to review', async () => {
     const failing: CategorizeDeps = {
       ...deps(),
-      classifierFor: () => ({
-        source: 'onnx',
-        classify: async () => ({ ok: false, error: 'model failed to load' }),
+      classifiersForUpload: () => ({
+        layer3For: () => ({
+          classifier: {
+            name: 'onnx',
+            classify: async () => ({ ok: false, error: 'model failed to load' }),
+          },
+        }),
+        warnings: ['Ollama not configured: ONNX only.'],
       }),
     };
     const result = await categorizeFiles(
@@ -197,10 +213,32 @@ describe('categorizeFiles', () => {
     );
     if (!result.ok) throw new Error(JSON.stringify(result.summary));
     expect(result.summary.warnings).toEqual([
+      'Ollama not configured: ONNX only.',
       'history.json missing: history skipped.',
       'onnx: model failed to load.',
     ]);
     expect(result.summary.sources).toEqual({ review: 1 });
+  });
+
+  it('reads the sources and makes the classifiers once per upload', async () => {
+    let loads = 0;
+    let uploads = 0;
+    const counting: CategorizeDeps = {
+      loadSources: () => (loads++, sources),
+      classifiersForUpload: () => (uploads++, deps().classifiersForUpload()),
+    };
+    const files = [
+      { name: 'Export.csv', text: asb('2026/11/20,1,EFTPOS,,Mock Store,,-12.30') },
+      {
+        name: 'statement.csv',
+        text: kiwibank(
+          '38-0000-0000002-00,2026-11-20,2026-11-20,Mock Shop,EFTPOS,,,,,,,,,-4.00,10.00',
+        ),
+      },
+    ];
+    await categorizeFiles(files, counting);
+    await categorizeFiles(files, counting);
+    expect([loads, uploads]).toEqual([2, 2]);
   });
 
   it('flags a file that was not UTF-8', async () => {

@@ -1,20 +1,24 @@
 import { Bank, mergeByDay, STATEMENT_PARSERS, Transaction } from 'js-bank-statement-core';
 import { classifyBatch, Statement } from '../batch';
-import type { Classifier } from '../classifiers';
 import type { AccountsConfig } from '../config';
 import type { FileState } from '../files';
 import { formatMoneyWizCsv } from '../money-wiz';
-import type { PipelineSources } from '../pipeline';
+import type { Layer3, PipelineSources } from '../pipeline';
 import { identifyStatement } from '../statements';
 import { buildSummary, FileResult, Summary } from './summary';
 
 // An uploaded statement: its text and the name the bank gave the file.
 export type UploadedFile = { name: string; text: string };
 
+// Read for each upload, so changes to config/ and history.json apply to the next one. The
+// classifiers are made for each upload too: Ollama's deadline covers the whole upload.
 export type CategorizeDeps = {
-  sources: PipelineSources;
-  classifierFor: (bank: Bank) => Classifier;
+  loadSources: () => PipelineSources;
+  classifiersForUpload: () => UploadClassifiers;
 };
+
+// Each bank's layer-3 classifiers for one upload, and what the summary should say about them.
+export type UploadClassifiers = { layer3For: (bank: Bank) => Layer3; warnings: string[] };
 
 export type CategorizeResult =
   | { ok: true; csv: string; summary: Summary }
@@ -56,7 +60,8 @@ export async function categorizeFiles(
   files: UploadedFile[],
   deps: CategorizeDeps,
 ): Promise<CategorizeResult> {
-  const read = files.map((file) => readStatement(file, deps.sources.accounts));
+  const sources = deps.loadSources();
+  const read = files.map((file) => readStatement(file, sources.accounts));
   const results: FileResult[] = read.map((r, i) =>
     r.ok
       ? { account: r.account, rows: r.transactions.length, notUtf8: notUtf8(files[i].text) }
@@ -70,7 +75,10 @@ export async function categorizeFiles(
     return { ok: false, summary: buildSummary(results, [], [], []) };
   }
 
-  const { decisions, warnings } = await classifyBatch(statements, deps.sources, deps.classifierFor);
+  const classifiers = deps.classifiersForUpload();
+  const batch = await classifyBatch(statements, sources, classifiers.layer3For);
+  const warnings = [...classifiers.warnings, ...batch.warnings];
+  const { decisions } = batch;
   const csv = formatMoneyWizCsv(
     statements.map((statement, i) => ({
       account: statement.account,

@@ -27,12 +27,21 @@ export type MerchantMetrics = {
   answered: number; // not sent to review
   correct: number; // among answered
   review: number;
+  suggestionCorrect: number; // review rows with the right category among their suggestions
 };
 
 export const isCorrect = (sample: Sample, prediction: Prediction) =>
   isTransfer(sample)
     ? prediction.kind === 'transfer' && prediction.account === sample.Transfers
     : prediction.kind === 'category' && prediction.category === sample.Category;
+
+// The categories a review row suggests: its suggestion and the alternative.
+const suggestedCategories = (prediction: Prediction): string[] =>
+  prediction.kind === 'review'
+    ? [prediction.suggestion, prediction.alternative].flatMap((s) =>
+        s?.kind === 'category' ? [s.category] : [],
+      )
+    : [];
 
 const countWhere = <T>(items: T[], test: (item: T, i: number) => boolean) =>
   items.filter(test).length;
@@ -102,6 +111,10 @@ export function merchantMetrics(samples: Sample[], predictions: Prediction[]): M
       (s, i) => predictions[i].kind !== 'review' && isCorrect(s, predictions[i]),
     ),
     review: countWhere(predictions, (p) => p.kind === 'review'),
+    suggestionCorrect: countWhere(
+      samples,
+      (s, i) => !isTransfer(s) && suggestedCategories(predictions[i]).includes(s.Category),
+    ),
   };
 }
 

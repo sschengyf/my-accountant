@@ -77,7 +77,26 @@ describe('merchantMetrics', () => {
         [groceries, groceries, groceries],
         [category('Groceries'), category('Bills'), reviewed],
       ),
-    ).toEqual({ rows: 3, answered: 2, correct: 1, review: 1 });
+    ).toEqual({ rows: 3, answered: 2, correct: 1, review: 1, suggestionCorrect: 0 });
+  });
+
+  it('counts review rows whose suggested category is right', () => {
+    const suggesting = (suggested: string, alternative?: string): Prediction => ({
+      kind: 'review',
+      source: 'review',
+      reason: 'low-confidence',
+      suggestion: { kind: 'category', category: suggested, from: 'llm' },
+      ...(alternative && {
+        alternative: { kind: 'category', category: alternative, share: 0.6, from: 'onnx' },
+      }),
+    });
+    const withAlternative = suggesting('Bills', 'Groceries');
+    expect(
+      merchantMetrics(
+        [groceries, groceries, groceries],
+        [suggesting('Groceries'), suggesting('Bills'), withAlternative],
+      ),
+    ).toMatchObject({ review: 3, suggestionCorrect: 2 });
   });
 });
 
@@ -91,6 +110,6 @@ describe('byAccount', () => {
     const predictions = [category('Groceries'), category('Bills'), category('Bills')];
     const result = byAccount(rows, predictions, merchantMetrics);
     expect(Object.keys(result)).toEqual(['A', 'B']);
-    expect(result.B).toEqual({ rows: 2, answered: 2, correct: 1, review: 0 });
+    expect(result.B).toEqual({ rows: 2, answered: 2, correct: 1, review: 0, suggestionCorrect: 0 });
   });
 });

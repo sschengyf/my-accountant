@@ -44,9 +44,11 @@ async function evaluate() {
   if (!config.ok) fail(config.error);
   // Imported here: loading it starts the sentence embedder, which split and train do not need.
   const { evaluateAll } = await import('./evaluate');
+  const { ollamaConfig } = await import('../classifiers');
   const report = await evaluateAll(dataDir, {
     categories: config.value,
     accounts: loadAccounts(configDir),
+    ollama: ollamaConfig(process.env),
   });
   if ('error' in report) fail(report.error);
   writeFileAtomic(reportPath(dataDir), JSON.stringify(report, null, 2) + '\n');

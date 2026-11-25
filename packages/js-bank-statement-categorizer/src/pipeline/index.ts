@@ -1,7 +1,15 @@
-export type { Classification, ReviewReason, Source, Suggestion } from './classification';
-export { classifyTransactions } from './classify-transactions';
-export type { PipelineResult } from './classify-transactions';
-export { fromClassifier } from './layers';
+export { review } from './classification';
+export type {
+  CategorySuggestion,
+  Classification,
+  ReviewReason,
+  Source,
+  Suggestion,
+} from './classification';
+export { classifyContext } from './classify-context';
+export { askClassifier, classifyTransactions } from './classify-transactions';
+export type { Layer3, PipelineResult } from './classify-transactions';
+export { combineOpinions, fromClassifier } from './layers';
 export { loadSources, sourceStatus, sourceWarnings } from './sources';
 export type { PipelineSources } from './sources';
 export { THRESHOLDS } from './thresholds';

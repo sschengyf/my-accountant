@@ -58,6 +58,54 @@ describe('reviewDescription', () => {
     );
   });
 
+  it('says an LLM suggestion is unsure instead of giving a share', () => {
+    expect(
+      reviewDescription(
+        review('low-confidence', {
+          kind: 'category',
+          category: 'Leisure > Fitness/Sport',
+          from: 'llm',
+          unsure: true,
+        }),
+        false,
+      ),
+    ).toBe('[Review] Suggested: Leisure > Fitness/Sport (llm, unsure)');
+    expect(
+      reviewDescription(
+        review('invalid-category', { kind: 'category', category: 'Gym', from: 'llm' }),
+        false,
+      ),
+    ).toBe('[Review] Suggested: Gym (llm)');
+  });
+
+  it('writes two suggestions, the first one first, and merges two naming the same category', () => {
+    const llm = {
+      kind: 'category' as const,
+      category: 'Leisure > Fitness/Sport',
+      from: 'llm' as const,
+    };
+    const onnx = {
+      kind: 'category' as const,
+      category: 'Food & Dining > Dining/Eating Out',
+      share: 0.6,
+      from: 'onnx' as const,
+    };
+    expect(
+      reviewDescription({ ...review('classifiers-disagree', llm), alternative: onnx }, false),
+    ).toBe(
+      '[Review] Suggested: Leisure > Fitness/Sport (llm) / Food & Dining > Dining/Eating Out (onnx 60%)',
+    );
+    expect(
+      reviewDescription(
+        {
+          ...review('low-confidence', { ...llm, unsure: true }),
+          alternative: { ...onnx, category: llm.category, share: 0.4 },
+        },
+        false,
+      ),
+    ).toBe('[Review] Suggested: Leisure > Fitness/Sport (llm, unsure; onnx 40%)');
+  });
+
   it('replaces characters outside ASCII', () => {
     expect(
       reviewDescription(
@@ -76,6 +124,7 @@ describe('reviewDescription', () => {
     'possible-transfer',
     'uploaded-accounts-unknown',
     'low-confidence',
+    'classifiers-disagree',
     'invalid-category',
     'no-categories',
     'classifier-failed',

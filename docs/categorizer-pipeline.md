@@ -35,7 +35,7 @@ flowchart LR
 
 ## Per transaction
 
-Layers run in order; the first one that decides wins. Rows nobody decided go to the classifier together in one call.
+Layers run in order; the first one that decides wins. Rows nobody decided go to layer 3 together: one call to ONNX and, when configured, one to Ollama.
 
 ```mermaid
 flowchart TD
@@ -55,11 +55,11 @@ flowchart TD
   hist -->|seen, nothing reaches threshold| r3([Review: history-mixed<br/>suggests top category])
   hist -->|never seen| tt{Tran Type only ever<br/>used by transfers?}
   tt -->|yes| r4([Review: possible-transfer])
-  tt -->|no| onnx{3. Classifier ONNX<br/>category valid and<br/>probability ≥ threshold?}
-  onnx -->|yes| c3([Category, source onnx])
-  onnx -->|below threshold| r5([Review: low-confidence])
-  onnx -->|not in categories.json| r6([Review: invalid-category])
-  onnx -->|model failed| r7([Review: classifier-failed])
+  tt -->|no| l3{3. ONNX and Ollama<br/>see the table in section 3}
+  l3 -->|ONNX sure, LLM not confidently different| c3([Category, source onnx])
+  l3 -->|ONNX unsure, LLM confident and the same| c4([Category, source llm])
+  l3 -->|ONNX sure, LLM confidently different| r10([Review: classifiers-disagree<br/>suggests both])
+  l3 -->|otherwise| r5([Review: low-confidence /<br/>invalid-category / classifier-failed])
 ```
 
 Why this order:
@@ -149,29 +149,44 @@ A merchant seen but mixed goes to review, not to the classifier: the classifier 
 
 Transfers are held to more than categories, because a wrong transfer books money in another account: a transfer account seen only once goes to review, and so does one `accounts.json` does not list (for example renamed in MoneyWiz since the history was built; only checked when `accounts.json` loaded). A history category for a row whose Tran Type is transfer-only also goes to review: those types were only ever transfers in the data.
 
-## 3. Classifier
+## 3. Classifier and second opinion
 
-ONNX model per bank (`models/<bank>_transaction_classifier.onnx`), trained by `train-production` on all labelled spending rows of that bank. Input text is `Payee Memo Tran Type`, embedded with MiniLM. Stage 4 adds a local LLM behind the same `Classifier` interface.
+Two classifiers behind the `Classifier` interface (`src/classifiers/`) judge the rows together:
+
+- **ONNX**, one model per bank (`models/<bank>_transaction_classifier.onnx`), trained by `train-production` on all labelled spending rows of that bank. Input text is `Payee Memo Tran Type`, embedded with MiniLM. Sure means the probability reaches the threshold.
+- **Ollama** (`src/classifiers/ollama/`), when `OLLAMA_URL` and `OLLAMA_MODEL` are set. One request per account and merchant key in an upload, one at a time: the system prompt holds the categories with their `description`, the account's `notes` and up to 3 merchants per category from this account's history; the message is the transaction's payee without runs of 4 or more digits, memo without digits, Tran Type and amount (no account or card numbers, no dates). The model replies `{"category", "confident"}`; sure means `confident: true`. Rows without a merchant key are asked by their payee and memo. ONNX and Ollama are asked at the same time; Ollama is not asked without `categories.json`. Each request has a 30 s timeout and the whole upload a 3 min deadline from the first request (`OLLAMA_TIMEOUT_MS`, `OLLAMA_DEADLINE_MS`); after a connection failure or an HTTP error Ollama is not asked again in that upload.
+
+Both answers are normalised and checked against `categories.json`; an invalid category counts as no answer. `combineOpinions` (`src/pipeline/layers.ts`) decides each row:
+
+| ONNX            | LLM                                     | Result                                                                                          |
+| --------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| sure            | no answer, unsure, or the same category | ONNX's category, source `onnx`                                                                  |
+| sure            | confident, another category             | review `classifiers-disagree`, both suggested                                                   |
+| unsure          | confident, the same category as ONNX    | that category, source `llm`                                                                     |
+| unsure          | anything else                           | review `low-confidence`                                                                         |
+| no valid answer | anything                                | review with ONNX's reason (`classifier-failed`, `invalid-category`), the LLM's answer suggested |
+
+Without Ollama (not configured, unreachable, past the deadline) every row is ONNX's alone, and the summary has a warning. Why: on merchants the model never saw, the LLM alone was wrong more often than ONNX, mostly on your own conventions (company costs, mortgage categories), but it catches confident ONNX mistakes on merchants it knows (gyms, clothing brands). See PLAN.md, stage 4.
 
 ## Results
 
 Every row gets one result:
 
-| Result   | Source                                 | Carries                                          |
-| -------- | -------------------------------------- | ------------------------------------------------ |
-| category | `bank-rule`, `history` or `onnx`       | the category; for history, how many rows back it |
-| transfer | `account-rule`, `history` or `pairing` | the other account                                |
-| review   | `review`                               | the reason, and a suggested category or accounts |
+| Result   | Source                                  | Carries                                          |
+| -------- | --------------------------------------- | ------------------------------------------------ |
+| category | `bank-rule`, `history`, `llm` or `onnx` | the category; for history, how many rows back it |
+| transfer | `account-rule`, `history` or `pairing`  | the other account                                |
+| review   | `review`                                | the reason, and a suggested category or accounts |
 
 Which rows are output is below. In the MoneyWiz CSV (`src/money-wiz/`) a category fills `Category`, a transfer fills `Transfers` (outgoing side only), and a review row leaves both empty with a note in `Description`, so it can be found by searching `[Review]` in MoneyWiz:
 
-| Review row                             | `Description`                                                                                                                                                                             |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A category suggested                   | `[Review] Suggested: <category> (history 72%)` (or `onnx`)                                                                                                                                |
-| Outgoing, candidate accounts           | `[Review] Possible transfer -> A / B (change to transfer)`                                                                                                                                |
-| Incoming, candidate accounts           | `[Review] Possible transfer from A / B (delete if imported from A / B)`                                                                                                                   |
-| Transfer-only Tran Type, no candidates | `[Review] Possible transfer (change to transfer)`, incoming `[Review] Possible transfer from another account (delete if imported from it)`; a past category follows as `; Suggested: ...` |
-| Nothing to suggest                     | `[Review] No suggestion`                                                                                                                                                                  |
+| Review row                             | `Description`                                                                                                                                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A category suggested                   | `[Review] Suggested: <category> (history 72%)` (or `onnx 40%`, `llm`, `llm, unsure`); two suggestions as `Suggested: A (llm) / B (onnx 60%)`, one category from both as `Suggested: A (llm, unsure; onnx 40%)` |
+| Outgoing, candidate accounts           | `[Review] Possible transfer -> A / B (change to transfer)`                                                                                                                                                     |
+| Incoming, candidate accounts           | `[Review] Possible transfer from A / B (delete if imported from A / B)`                                                                                                                                        |
+| Transfer-only Tran Type, no candidates | `[Review] Possible transfer (change to transfer)`, incoming `[Review] Possible transfer from another account (delete if imported from it)`; a past category follows as `; Suggested: ...`                      |
+| Nothing to suggest                     | `[Review] No suggestion`                                                                                                                                                                                       |
 
 ## Which statement is which account
 
@@ -202,19 +217,20 @@ flowchart TD
 
 Each file can be missing or invalid; the run continues with less and returns a warning (no content):
 
-| Problem                               | Effect                                                 |
-| ------------------------------------- | ------------------------------------------------------ |
-| `accounts.json` missing or invalid    | rules skipped; history still looked up by account name |
-| account not listed in `accounts.json` | rules and history skipped                              |
-| `history.json` missing or invalid     | history skipped                                        |
-| `categories.json` missing or invalid  | every category result goes to review (`no-categories`) |
-| ONNX fails to load or run             | its rows go to review (`classifier-failed`)            |
+| Problem                               | Effect                                                                                 |
+| ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `accounts.json` missing or invalid    | rules skipped; history still looked up by account name                                 |
+| account not listed in `accounts.json` | rules and history skipped                                                              |
+| `history.json` missing or invalid     | history skipped                                                                        |
+| `categories.json` missing or invalid  | every category result goes to review (`no-categories`)                                 |
+| ONNX fails to load or run             | its rows go to review (`classifier-failed`), with the LLM's suggestion when it has one |
+| Ollama not configured, down or slow   | rows are ONNX's alone; a warning counts the merchants not asked                        |
 
-The categorizer logs the state of the three files at startup.
+The files are read for every upload, so changes apply to the next one. The categorizer logs their state, and whether Ollama is configured, at startup.
 
 ## Thresholds and evaluation
 
 Thresholds are constants in `pipeline/thresholds.ts` (history 0.6, ONNX 0.5, chosen on 2026-11-22), set from `eval-all`:
 
 - **Time split**: train on rows up to a cutoff date, test on the last two months. History is built from the training rows only; rules use the real `accounts.json`; the full pipeline runs. Reports accuracy per source, review reasons and transfer errors, plus a sweep over history thresholds. All banks' test rows then run as one batch for the transfer report.
-- **Merchant split**: 25% of merchant keys are held out entirely, to measure the classifier on merchants it has never seen. Includes a sweep over ONNX thresholds.
+- **Merchant split**: 25% of merchant keys are held out entirely, to measure the classifier on merchants it has never seen. Includes a sweep over ONNX thresholds. With `OLLAMA_URL` and `OLLAMA_MODEL` set, also Ollama alone and both combined (right, wrong, review, review rows with a right suggestion, time per merchant), and the time split once more with both combined.

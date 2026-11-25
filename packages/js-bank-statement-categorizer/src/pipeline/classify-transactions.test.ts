@@ -31,10 +31,13 @@ const sources: PipelineSources = {
 const fixedClassifier = (category: string, probability = 0.9) => {
   const calls: string[][] = [];
   const classifier: Classifier = {
-    source: 'onnx',
+    name: 'onnx',
     classify: async (transactions) => {
       calls.push(transactions.map((t) => t.Payee));
-      return { ok: true, predictions: transactions.map(() => ({ category, probability })) };
+      return {
+        ok: true,
+        predictions: transactions.map(() => ({ source: 'onnx' as const, category, probability })),
+      };
     },
   };
   return { classifier, calls };
@@ -52,7 +55,7 @@ const rows = [
 describe('classifyTransactions', () => {
   it('runs the layers in order and calls the classifier once for the rest', async () => {
     const { classifier, calls } = fixedClassifier('Fuel');
-    const result = await classifyTransactions(rows, statement, sources, classifier);
+    const result = await classifyTransactions(rows, statement, sources, { classifier });
     expect(result.classifications.map((c) => c.source)).toEqual([
       'history',
       'onnx',
@@ -65,25 +68,31 @@ describe('classifyTransactions', () => {
 
   it('does not call the classifier when nothing is left', async () => {
     const { classifier, calls } = fixedClassifier('Fuel');
-    await classifyTransactions([rows[0]], statement, sources, classifier);
+    await classifyTransactions([rows[0]], statement, sources, { classifier });
     expect(calls).toEqual([]);
   });
 
   it('applies the ONNX threshold', async () => {
     const { classifier } = fixedClassifier('Fuel', 0.3);
-    const result = await classifyTransactions([rows[1]], statement, sources, classifier, {
-      history: 0.8,
-      onnx: 0.5,
-    });
+    const result = await classifyTransactions(
+      [rows[1]],
+      statement,
+      sources,
+      { classifier },
+      {
+        history: 0.8,
+        onnx: 0.5,
+      },
+    );
     expect(result.classifications[0]).toMatchObject({ kind: 'review', reason: 'low-confidence' });
   });
 
   it('sends everything left to review when the classifier fails, and warns', async () => {
     const classifier: Classifier = {
-      source: 'onnx',
+      name: 'onnx',
       classify: async () => ({ ok: false, error: 'ONNX inference failed' }),
     };
-    const result = await classifyTransactions(rows, statement, sources, classifier);
+    const result = await classifyTransactions(rows, statement, sources, { classifier });
     expect(result.classifications.map((c) => c.source)).toEqual([
       'history',
       'review',
@@ -96,13 +105,127 @@ describe('classifyTransactions', () => {
 
   it('sends the rows to review when the classifier returns the wrong number of predictions', async () => {
     const classifier: Classifier = {
-      source: 'onnx',
-      classify: async () => ({ ok: true, predictions: [{ category: 'Fuel', probability: 0.9 }] }),
+      name: 'onnx',
+      classify: async () => ({
+        ok: true,
+        predictions: [{ source: 'onnx' as const, category: 'Fuel', probability: 0.9 }],
+      }),
     };
-    const result = await classifyTransactions(rows, statement, sources, classifier);
+    const result = await classifyTransactions(rows, statement, sources, { classifier });
     expect(result.classifications[1]).toMatchObject({ reason: 'classifier-failed' });
     expect(result.classifications[3]).toMatchObject({ reason: 'classifier-failed' });
     expect(result.warnings).toEqual(['onnx: wrong number of predictions.']);
+  });
+
+  const llmSaying = (category: string, asked: string[][] = []) => {
+    const secondOpinion: Classifier = {
+      name: 'Ollama',
+      classify: async (transactions) => {
+        asked.push(transactions.map((t) => t.Payee));
+        return {
+          ok: true,
+          predictions: transactions.map(() => ({
+            source: 'llm' as const,
+            category,
+            confident: true,
+          })),
+          warnings: ['Ollama timed out on 1 merchant(s) of Mock Everyday.'],
+        };
+      },
+    };
+    return secondOpinion;
+  };
+
+  it('asks both classifiers about the rows rules and history left, and combines them', async () => {
+    const asked: string[][] = [];
+    const { classifier, calls } = fixedClassifier('Fuel', 0.3);
+    const result = await classifyTransactions(rows, statement, sources, {
+      classifier,
+      secondOpinion: llmSaying('Fuel', asked),
+    });
+    expect(calls).toEqual([['Mock Garage', 'Mock Gas']]);
+    expect(asked).toEqual([['Mock Garage', 'Mock Gas']]);
+    expect(result.classifications[1]).toEqual({
+      kind: 'category',
+      category: 'Fuel',
+      source: 'llm',
+    });
+    expect(result.warnings).toEqual(['Ollama timed out on 1 merchant(s) of Mock Everyday.']);
+  });
+
+  it('sends a sure ONNX answer to review when the LLM confidently disagrees', async () => {
+    const { classifier } = fixedClassifier('Fuel');
+    const result = await classifyTransactions([rows[1]], statement, sources, {
+      classifier,
+      secondOpinion: llmSaying('Groceries'),
+    });
+    expect(result.classifications[0]).toMatchObject({
+      kind: 'review',
+      reason: 'classifiers-disagree',
+      suggestion: { category: 'Groceries', from: 'llm' },
+      alternative: { category: 'Fuel', from: 'onnx' },
+    });
+  });
+
+  it('does not ask the second opinion without categories.json', async () => {
+    const asked: string[][] = [];
+    const { classifier } = fixedClassifier('Fuel');
+    await classifyTransactions(
+      rows,
+      statement,
+      { ...sources, categories: { status: 'missing' } },
+      { classifier, secondOpinion: llmSaying('Fuel', asked) },
+    );
+    expect(asked).toEqual([]);
+  });
+
+  it('tells the classifiers the account notes, categories and examples', async () => {
+    const contexts: unknown[] = [];
+    const classifier: Classifier = {
+      name: 'onnx',
+      classify: async (transactions, context) => {
+        contexts.push(context);
+        return { ok: true, predictions: transactions.map(() => undefined) };
+      },
+    };
+    const withNotes = {
+      ...sources,
+      accounts: loaded<AccountsConfig>({
+        accounts: [
+          { moneyWizName: 'Mock Everyday', bank: 'anz', notes: 'Personal.', identifiers: [] },
+        ],
+      }),
+    };
+    await classifyTransactions([rows[1]], statement, withNotes, { classifier });
+    expect(contexts).toEqual([
+      {
+        account: 'Mock Everyday',
+        notes: 'Personal.',
+        categories: [{ name: 'Groceries' }, { name: 'Fuel' }],
+        examples: { Groceries: ['mock store'] },
+      },
+    ]);
+  });
+
+  it('sends rows the classifier left unanswered to review', async () => {
+    const classifier: Classifier = {
+      name: 'onnx',
+      classify: async (transactions) => ({
+        ok: true,
+        predictions: transactions.map((t) =>
+          t.Payee === 'Mock Gas'
+            ? { source: 'onnx' as const, category: 'Fuel', probability: 0.9 }
+            : undefined,
+        ),
+      }),
+    };
+    const result = await classifyTransactions(rows, statement, sources, { classifier });
+    expect(result.classifications[1]).toMatchObject({ reason: 'classifier-failed' });
+    expect(result.classifications[3]).toEqual({
+      kind: 'category',
+      category: 'Fuel',
+      source: 'onnx',
+    });
   });
 
   it('skips history when history.json is invalid, and warns', async () => {
@@ -111,7 +234,7 @@ describe('classifyTransactions', () => {
       rows,
       statement,
       { ...sources, history: { status: 'invalid', error: 'not valid JSON' } },
-      classifier,
+      { classifier },
     );
     expect(result.classifications.map((c) => c.source)).toEqual([
       'onnx',
@@ -128,7 +251,7 @@ describe('classifyTransactions', () => {
       [rows[0], rows[2]],
       { account: 'Mock Other', bank: 'anz' },
       sources,
-      classifier,
+      { classifier },
     );
     expect(result.classifications.map((c) => c.source)).toEqual(['onnx', 'onnx']);
     expect(result.warnings).toEqual([
@@ -146,7 +269,7 @@ describe('classifyTransactions', () => {
         rows,
         statement,
         { ...sources, accounts },
-        classifier,
+        { classifier },
       );
       expect(result.classifications.map((c) => c.source)).toEqual([
         'history',
@@ -170,7 +293,7 @@ describe('classifyTransactions', () => {
       rows,
       statement,
       { ...sources, categories },
-      classifier,
+      { classifier },
     );
     expect(result.classifications.map((c) => c.kind)).toEqual([
       'review',

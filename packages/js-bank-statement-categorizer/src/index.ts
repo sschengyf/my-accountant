@@ -2,7 +2,6 @@ import express, { NextFunction, Request, RequestHandler, Response } from 'expres
 import multer from 'multer';
 import cors from 'cors';
 import { categorizeFiles, defaultDeps, encodeSummary, Summary, UploadedFile } from './categorize';
-import { sourceStatus } from './pipeline';
 
 const app = express();
 const PORT = process.env.PORT || 8000;
@@ -10,7 +9,7 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_FILES = 20;
 const SUMMARY_HEADER = 'X-Categorize-Summary';
 
-// Read once at startup; restart after changing config/ or history.json.
+// config/ and history.json are read for each upload; the startup log shows their state then.
 const deps = defaultDeps(process.env);
 
 // Files stay in memory: nothing is written to disk.
@@ -91,5 +90,5 @@ app.get('/health', (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`Server running on port: ${PORT}`);
-  sourceStatus(deps.sources).forEach((line) => console.log(line));
+  deps.status().forEach((line) => console.log(line));
 });

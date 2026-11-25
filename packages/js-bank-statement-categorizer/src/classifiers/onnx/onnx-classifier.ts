@@ -29,7 +29,7 @@ const transactionContext = (row: Transaction) =>
 export async function classifyWithOnnx(
   data: Transaction[],
   modelPath: string,
-): Promise<ClassifierPrediction[]> {
+): Promise<Extract<ClassifierPrediction, { source: 'onnx' }>[]> {
   if (data.length === 0) return [];
   const embedder = await embedderPromise;
   const embeddings = await embedder(data.map(transactionContext), {
@@ -55,6 +55,7 @@ export async function classifyWithOnnx(
 
   const maxProbabilities = maxProbabilityPerRow(probabilitiesData, numCategories);
   return data.map((_, i) => ({
+    source: 'onnx' as const,
     category: labelData[i] || 'Uncategorized',
     probability: maxProbabilities[i],
   }));
@@ -63,7 +64,7 @@ export async function classifyWithOnnx(
 // The ONNX model at `modelPath` behind the Classifier interface. A load or inference failure is
 // returned as a value; its message is not passed on, since it may carry paths.
 export const onnxClassifier = (modelPath: string): Classifier => ({
-  source: 'onnx',
+  name: 'onnx',
   classify: async (transactions) => {
     try {
       return { ok: true, predictions: await classifyWithOnnx(transactions, modelPath) };

@@ -1,5 +1,6 @@
 import { transaction } from '../../test/fixtures/transaction';
-import { decideBeforeClassifier, fromClassifier, LayerContext } from './layers';
+import { review } from './classification';
+import { combineOpinions, decideBeforeClassifier, fromClassifier, LayerContext } from './layers';
 
 const categories = {
   categories: [{ name: 'Groceries' }, { name: 'Dining' }, { name: 'Social > Donation' }],
@@ -194,7 +195,13 @@ describe('decideBeforeClassifier', () => {
 
 describe('fromClassifier', () => {
   it('accepts a known category at or above the threshold', () => {
-    expect(fromClassifier({ category: 'Groceries', probability: 0.5 }, categories, 0.5)).toEqual({
+    expect(
+      fromClassifier(
+        { source: 'onnx' as const, category: 'Groceries', probability: 0.5 },
+        categories,
+        0.5,
+      ),
+    ).toEqual({
       kind: 'category',
       category: 'Groceries',
       source: 'onnx',
@@ -203,14 +210,24 @@ describe('fromClassifier', () => {
 
   it('normalises the category first', () => {
     expect(
-      fromClassifier({ category: 'Social ► Donation', probability: 1 }, categories, 0),
+      fromClassifier(
+        { source: 'onnx' as const, category: 'Social ► Donation', probability: 1 },
+        categories,
+        0,
+      ),
     ).toMatchObject({
       category: 'Social > Donation',
     });
   });
 
   it('sends a low probability to review with the suggestion', () => {
-    expect(fromClassifier({ category: 'Groceries', probability: 0.4 }, categories, 0.5)).toEqual({
+    expect(
+      fromClassifier(
+        { source: 'onnx' as const, category: 'Groceries', probability: 0.4 },
+        categories,
+        0.5,
+      ),
+    ).toEqual({
       kind: 'review',
       source: 'review',
       reason: 'low-confidence',
@@ -218,9 +235,120 @@ describe('fromClassifier', () => {
     });
   });
 
+  it('accepts a confident LLM answer and sends an unsure one to review without a share', () => {
+    expect(
+      fromClassifier({ source: 'llm', category: 'Groceries', confident: true }, categories, 0.9),
+    ).toEqual({ kind: 'category', category: 'Groceries', source: 'llm' });
+    expect(
+      fromClassifier({ source: 'llm', category: 'Groceries', confident: false }, categories, 0),
+    ).toEqual({
+      kind: 'review',
+      source: 'review',
+      reason: 'low-confidence',
+      suggestion: { kind: 'category', category: 'Groceries', from: 'llm', unsure: true },
+    });
+    expect(
+      fromClassifier({ source: 'llm', category: 'Made Up', confident: true }, categories, 0),
+    ).toMatchObject({
+      reason: 'invalid-category',
+      suggestion: { category: 'Made Up', from: 'llm' },
+    });
+  });
+
   it('sends an unknown category to review', () => {
-    expect(fromClassifier({ category: 'Made Up', probability: 0.9 }, categories, 0)).toMatchObject({
+    expect(
+      fromClassifier(
+        { source: 'onnx' as const, category: 'Made Up', probability: 0.9 },
+        categories,
+        0,
+      ),
+    ).toMatchObject({
       reason: 'invalid-category',
     });
+  });
+});
+
+describe('combineOpinions', () => {
+  const onnx = (category: string, probability: number) => ({
+    source: 'onnx' as const,
+    category,
+    probability,
+  });
+  const llm = (category: string, confident = true) => ({
+    source: 'llm' as const,
+    category,
+    confident,
+  });
+  const combine = (
+    first: ReturnType<typeof onnx> | undefined,
+    second: ReturnType<typeof llm> | undefined,
+  ) => combineOpinions(first, second, categories, 0.5);
+  const fromOnnx = (category: string, share: number) => ({
+    kind: 'category' as const,
+    category,
+    share,
+    from: 'onnx' as const,
+  });
+  const fromLlm = (category: string, unsure?: true) => ({
+    kind: 'category' as const,
+    category,
+    from: 'llm' as const,
+    ...(unsure && { unsure }),
+  });
+
+  it('keeps a sure ONNX answer when the LLM agrees, is unsure or has no answer', () => {
+    const accepted = { kind: 'category', category: 'Groceries', source: 'onnx' };
+    expect(combine(onnx('Groceries', 0.9), llm('Groceries'))).toEqual(accepted);
+    expect(combine(onnx('Groceries', 0.9), llm('Dining', false))).toEqual(accepted);
+    expect(combine(onnx('Groceries', 0.9), undefined)).toEqual(accepted);
+    expect(combine(onnx('Groceries', 0.9), llm('Made Up'))).toEqual(accepted);
+  });
+
+  it('sends a sure ONNX answer to review when the LLM confidently names another category', () => {
+    expect(combine(onnx('Dining', 0.6), llm('Groceries'))).toEqual(
+      review('classifiers-disagree', fromLlm('Groceries'), fromOnnx('Dining', 0.6)),
+    );
+  });
+
+  it('takes an unsure ONNX answer when the LLM confidently names the same category', () => {
+    expect(combine(onnx('Groceries', 0.3), llm('Groceries'))).toEqual({
+      kind: 'category',
+      category: 'Groceries',
+      source: 'llm',
+    });
+    // Compared after normalisation.
+    expect(combine(onnx('Social > Donation', 0.3), llm('Donation'))).toMatchObject({
+      kind: 'category',
+      category: 'Social > Donation',
+    });
+  });
+
+  it('sends anything else to review with both suggestions, the LLM first', () => {
+    expect(combine(onnx('Groceries', 0.3), llm('Dining'))).toEqual(
+      review('low-confidence', fromLlm('Dining'), fromOnnx('Groceries', 0.3)),
+    );
+    expect(combine(onnx('Groceries', 0.3), llm('Groceries', false))).toEqual(
+      review('low-confidence', fromLlm('Groceries', true), fromOnnx('Groceries', 0.3)),
+    );
+  });
+
+  it("keeps ONNX's reason when it has no valid answer, and suggests only the LLM", () => {
+    expect(combine(undefined, llm('Groceries'))).toEqual(
+      review('classifier-failed', fromLlm('Groceries')),
+    );
+    expect(combine(onnx('Made Up', 0.9), llm('Groceries'))).toEqual(
+      review('invalid-category', fromLlm('Groceries')),
+    );
+  });
+
+  it('is ONNX alone without a valid LLM answer', () => {
+    expect(combine(onnx('Groceries', 0.3), undefined)).toEqual(
+      fromClassifier(onnx('Groceries', 0.3), categories, 0.5),
+    );
+    expect(combine(onnx('Groceries', 0.3), llm('Made Up'))).toMatchObject({
+      reason: 'low-confidence',
+      suggestion: { from: 'onnx' },
+    });
+    expect(combine(undefined, undefined)).toEqual(review('classifier-failed'));
   });
 });

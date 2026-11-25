@@ -42,7 +42,9 @@ describe('formatReport', () => {
           rows: 2,
           milliseconds: 10,
           warnings: [],
-          accounts: { 'Mock Account': { rows: 2, answered: 2, correct: 1, review: 0 } },
+          accounts: {
+            'Mock Account': { rows: 2, answered: 2, correct: 1, review: 0, suggestionCorrect: 0 },
+          },
         },
       },
       sweep: {
@@ -65,7 +67,7 @@ describe('formatReport', () => {
     expect(text).toContain('Mock Account: history from a single row: 1 (100.0%)');
     expect(text).toContain('kiwibank: failed: no model (training failed or was not run).');
     expect(text).toContain('Merchant split: 2 of 8 merchants in the test set (seed 42)');
-    expect(text).toMatch(/Mock Account\s+2\s+50\.0%\s+0\.0%/);
+    expect(text).toMatch(/Mock Account\s+2\s+1\s+1\s+50\.0%\s+0 \(0\.0%\)\s+0\/0/);
     expect(text).toMatch(/0\.8 \*\s+2\/4 \(50\.0%\)\s+100\.0%\s+1\s+0/);
     expect(text).toMatch(/0\.5 \*\s+1\/2 \(50\.0%\)\s+100\.0%\s+1\s+0/);
   });
@@ -113,5 +115,52 @@ describe('formatReport', () => {
     expect(text).toContain(
       'Interest and tax rule: not counted: data/labelled not found. Run the labeller first.',
     );
+    expect(text).toContain('Ollama: not evaluated (set OLLAMA_URL and OLLAMA_MODEL).');
+  });
+
+  it('prints Ollama on the merchant split with time per merchant, and on the time split', () => {
+    const text = formatReport({
+      info: { cutoff: '2026/09/06', seed: 42, testShare: 0.25, merchants: 8, testMerchants: 2 },
+      thresholds: { history: 0.6, onnx: 0.5 },
+      time: {},
+      merchant: {},
+      sweep: { history: {}, onnx: {} },
+      ollama: {
+        model: 'mock-model',
+        merchant: {
+          asb: {
+            ok: true,
+            rows: 6,
+            milliseconds: 1500,
+            requests: 3,
+            warnings: ['Ollama gave 1 unreadable replies for Mock Account.'],
+            accounts: {
+              'Mock Account': { rows: 6, answered: 4, correct: 3, review: 2, suggestionCorrect: 0 },
+            },
+          },
+        },
+        combined: {
+          asb: {
+            ok: true,
+            rows: 6,
+            milliseconds: 1500,
+            requests: 3,
+            warnings: [],
+            accounts: {
+              'Mock Account': { rows: 6, answered: 3, correct: 3, review: 3, suggestionCorrect: 2 },
+            },
+          },
+        },
+        time: { anz: { ok: false, error: 'no model (training failed or was not run).' } },
+      },
+    });
+    expect(text).toContain('Ollama mock-model alone, merchant split');
+    expect(text).toContain('asb: 6 test rows, Ollama 1500 ms, 3 merchants (500.0 ms/merchant)');
+    expect(text).toContain('  warning: Ollama gave 1 unreadable replies for Mock Account.');
+    expect(text).toMatch(/Mock Account\s+6\s+3\s+1\s+75\.0%\s+2 \(33\.3%\)\s+0\/2/);
+    expect(text).toContain('ONNX and Ollama combined, merchant split:');
+    expect(text).toMatch(/Mock Account\s+6\s+3\s+0\s+100\.0%\s+3 \(50\.0%\)\s+2\/3/);
+    expect(text).toContain('ONNX and Ollama combined, time split');
+    expect(text).toContain('anz: failed: no model (training failed or was not run).');
   });
 });

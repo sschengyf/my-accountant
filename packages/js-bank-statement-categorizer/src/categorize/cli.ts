@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { agentContextDir, fromRepoRoot, writeFileAtomic } from '../files';
-import { sourceStatus } from '../pipeline';
 import { categorizeFiles, UploadedFile } from './categorize-files';
 import { defaultDeps } from './default-deps';
 
@@ -55,7 +54,7 @@ async function main(args: string[]) {
     return 1;
   }
   const deps = defaultDeps(process.env);
-  sourceStatus(deps.sources).forEach((line) => console.log(line));
+  deps.status().forEach((line) => console.log(line));
   const result = await categorizeFiles(files, deps);
   console.log(JSON.stringify(result.summary, null, 2));
   if (!result.ok) {
