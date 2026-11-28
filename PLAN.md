@@ -602,7 +602,7 @@ flowchart LR
 
 ### 阶段 5：server 包、本地部署和网页客户端用的 API
 
-状态：代码完成（2026-11-29）。容器里在真实数据上试过：`/api/categorize` 的结果与 CLI 相同并保存了流水，`/api/history` 用当前账本更新成功（备份到 `data/backups/ledger/`，历史与 `yarn refresh-history` 一致）。从其他设备访问不了端口待你确认。
+状态：已完成（2026-11-29，commits `17a0c49`、`e566d03`）。容器里在真实数据上试过：`/api/categorize` 的结果与 CLI 相同并保存了流水，`/api/history` 用当前账本更新成功（备份到 `data/backups/ledger/`，历史与 `yarn refresh-history` 一致）。你本人验收：手机访问 Mac 的 3001 端口连不上（端口只映射到 `127.0.0.1`）。
 
 方向（2026-11-28 决定）：不用 Discord 等外部聊天工具，改为单独的本地网页客户端（阶段 6），新建的 `packages/server` 做服务端。网页只做两件事：上传多家银行的流水、下载给 MoneyWiz 的 CSV；上传 MoneyWiz 导出的账本、更新历史。改类别和确认交易都在 MoneyWiz 里做，账本始终是标准答案，网页不改单行。流水和账本都不离开本机。
 
