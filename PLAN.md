@@ -159,7 +159,7 @@ flowchart TD
     - 两套报告都**按账户**分别输出。
     - 评估脚本用 TypeScript 写在 categorizer 里，直接跑线上同一套分层代码；ONNX 用 Python 在对应训练集上重新训练。一条命令（`eval-all`）完成切分 → 训练 → 评估。
 13. **刷新历史**（不必按月）：随时把银行流水（保留原文件名）放进 `data/raw/<账户目录>/`，用最新的 MoneyWiz 导出（所有账户）覆盖 `data/raw/moneywiz.csv` → labeller → `build-history`，后两步合并成一条命令 `refresh-history`。最好在 MoneyWiz 里处理完待确认之后再刷新；`Category` 为空的行不进入历史。写进 README。不刷新的话新商户永远不会进入历史。
-14. **处理汇总**：`/upload` 在返回 CSV 的同时返回汇总：每个文件识别到的账户、各来源笔数（`account-rule` / `history` / `llm` / `onnx` / `review`）、转出转账数、同批配对数、未输出的转入（按对方账户分组，设计决定 16）、作为待确认输出的转入数、导入提示（“日期格式请选 YYYY-MM-DD”“与已导入的日期重叠时 MoneyWiz 会提示重复，默认 Clear & Reconcile 即可”）和警告（如“Ollama 不可用，已降级到 ONNX”“`history.json` 缺失”“文件无法识别账户”“所有日期都 ≤ 12 号，默认日期格式是错的”）。放在响应头 `X-Categorize-Summary`（JSON）中，入口（Discord）直接展示给你，避免服务静默降级而你察觉不到。响应头只能放 ASCII、大小有限：汇总只含计数、账户名和固定的提示文字，不含商户名、金额（与日志脱敏一致）；超过 4KB 时截断，并带 `"truncated": true`。
+14. **处理汇总**：`/upload` 在返回 CSV 的同时返回汇总：每个文件识别到的账户、各来源笔数（`account-rule` / `history` / `llm` / `onnx` / `review`）、转出转账数、同批配对数、未输出的转入（按对方账户分组，设计决定 16）、作为待确认输出的转入数、导入提示（“日期格式请选 YYYY-MM-DD”“与已导入的日期重叠时 MoneyWiz 会提示重复，默认 Clear & Reconcile 即可”）和警告（如“Ollama 不可用，已降级到 ONNX”“`history.json` 缺失”“文件无法识别账户”“所有日期都 ≤ 12 号，默认日期格式是错的”）。放在响应头 `X-Categorize-Summary`（JSON）中（网页客户端用的 `/api/categorize` 放在 JSON 响应里，见阶段 5），入口直接展示给你，避免服务静默降级而你察觉不到。响应头只能放 ASCII、大小有限：汇总只含计数、账户名和固定的提示文字，不含商户名、金额（与日志脱敏一致）；超过 4KB 时截断，并带 `"truncated": true`。
 15. **多账户批处理**：`/upload` 一次接收多个流水文件，生成一个 CSV（`Account` 列为 MoneyWiz 账户名）。每个文件对应的账户：
     - ASB：文件头 `Bank ..; Branch ..; Account ..`；
     - Kiwibank：内容中的 `Account number` 列（所有行必须一致，否则报错）；
@@ -233,7 +233,7 @@ flowchart LR
 
 ### 部署与过渡
 
-- **GCP 冻结在当前版本**：本计划期间不再触发 `Deploy js-bank-statement-categorizer` workflow，Slack 继续使用现有版本，直到 Discord 入口稳定后下线 Slack 和 GCP。
+- **GCP 冻结在当前版本**：本计划期间不再触发 `Deploy js-bank-statement-categorizer` workflow，Slack 继续使用现有版本，直到网页客户端（阶段 6）能用后下线 Slack 和 GCP。
 - 新版本只在本地 Docker 运行。
 
 ### 将来的扩展
@@ -241,7 +241,7 @@ flowchart LR
 - 多用户 / 多实例：配置和数据都按目录隔离，`CONFIG_DIR` / `DATA_DIR` 指向不同目录即可。
 - 换模型或换云端 LLM：新增一个 `Classifier` 实现。
 - 回到云端部署：配置和数据通过 Secret Manager / 存储卷挂载；缺失时已有降级行为。
-- 入口：categorizer 保持纯 HTTP 服务，Slack / Discord 只是适配器。
+- 入口：`packages/server` 是唯一的 HTTP 服务，categorizer 和 labeller 是库；网页客户端是单独的包，只通过 `docs/server-api.md` 里的接口访问 server；以后加别的入口（例如聊天工具）也一样。
 
 ## 阶段
 
@@ -600,22 +600,87 @@ flowchart LR
 - 你用真实的一个月流水跑一次，看结果。
 - 阶段 3 验收中被 ONNX 判错的新商家（健身房 → `Leisure > Fitness/Sport`，服装品牌 → `Clothing`，都被判成 Dining）：用阶段 3 的两批流水重跑（历史不刷新），这 7 笔都进待确认，建议里有账本中的类别或同一大类的类别；与账本对比，悄悄判错的行数少于只用 ONNX 时。
 
-### 阶段 5：本地部署
+### 阶段 5：server 包、本地部署和网页客户端用的 API
 
-1. categorizer 的 Docker 配置：只读挂载 `config/` 和 `data/history.json`（服务不需要原始流水；阶段 3 起没有 `accounts.json` 就识别不了任何文件，所以现在的镜像不挂载配置时每次上传都返回 400）；端口只绑定 `127.0.0.1`；通过 `host.docker.internal` 访问宿主机的 Ollama。
-2. 优雅退出（SIGTERM）、日志输出到 stdout、日志脱敏。
+方向（2026-11-28 决定）：不用 Discord 等外部聊天工具，改为单独的本地网页客户端（阶段 6），新建的 `packages/server` 做服务端。网页只做两件事：上传多家银行的流水、下载给 MoneyWiz 的 CSV；上传 MoneyWiz 导出的账本、更新历史。改类别和确认交易都在 MoneyWiz 里做，账本始终是标准答案，网页不改单行。流水和账本都不离开本机。
 
-**验收标准**：重新构建镜像，本地容器能启动、打印配置加载状态，并完成一次分类；从局域网其他设备无法访问端口。
+1. **包的职责和依赖**（2026-11-28 决定，方案 A）：
 
-### 阶段 6：Discord 入口
+   ```
+   web-client ──HTTP──▶ server ──▶ categorizer ──▶ core
+                          └──────▶ labeller ─────▶ core
+   ```
 
-细节待看过 Discord bot / 简报 agent 的代码后补充。方向：Discord 收到流水 → 调用本地 categorizer → 逐条询问待确认交易 → 生成最终 CSV。
+   - `packages/server`（新包）：组装层。HTTP 路由、两个用例（`categorizeStatements`：分类并保存流水；`refreshHistory`：换账本、打标签、生成历史）、存储接口的文件实现、读取配置和环境变量。Express、multer 和现在的 `/upload` 从 categorizer 移过来。
+   - categorizer、labeller：库加 CLI，不认识 HTTP，也互不依赖。categorizer 导出分类（`categorizeFiles`）和生成历史；labeller 导出打标签。现有 CLI 照常可用。
+   - 库入口：两个包的 `src/index.ts` 只导出公开 API，`main` / `types` 指向 `dist/`。categorizer 现在的 `main`（`dist/index.js`）是 Express 服务入口，导入就会启动服务器，移到 server 后删掉；labeller 现在没有 build 脚本、`types` 和 `tsconfig.build.json`（`main` 指向不存在的 `index.js`，CLI 用 ts-node 运行），要补上。server 的 jest 把 core、categorizer、labeller 都映射到各自的 `src/`（和现在映射 core 的做法一样），测试不需要先构建。
+   - core 不变，`accountSlug` 从 labeller 移入 core（server 保存流水和 labeller 找目录用同一个函数）。
+   - 打标签和生成历史拆成纯函数（输入流水 / 账本行 / labelled 行和类别，输出结果），读写文件留给调用方：labeller 的 CLI、categorizer 的 `build-history` CLI 和 server 各自负责 I/O。
+   - 存储接口在 server 里定义：`StatementStore`（保存一份流水）、`LedgerStore`（读、备份并替换账本）、`HistoryStore`（读写 labelled 和 `history.json`），现在用文件实现，以后上云加一个实现即可，用例不改。
+   - 模型目录：增加 `MODELS_DIR` 环境变量（默认仍是 categorizer 的 `models/`），容器里只读挂载仓库的 `models/`，`train-production` 之后重启容器即可用上新模型，不用重建镜像。
+   - Lerna 的包范围从 `packages/js-*` 改为包含 `server`（阶段 6 再加 `web-client`），`lerna run build` 按依赖顺序构建。
+2. **接口**（JSON，路径前缀 `/api`；契约写在 `docs/server-api.md`，客户端照它开发；`/upload` 保留到 Slack 下线）：
+   - `GET /api/status`：配置和历史的加载状态（与启动时打印的一致）、Ollama 是否配置及模型名。只含计数和账户名。
+   - `POST /api/categorize`：multipart 字段 `files`（多个流水）。返回 `{ summary, csv }`：`summary` 与 `X-Categorize-Summary` 同一结构，但不截断；`csv` 是 MoneyWiz CSV 文本，客户端存成文件下载。没有任何文件能处理时返回 400 和汇总。
+   - `POST /api/history`：multipart 字段 `ledger`（一份 MoneyWiz 全账户导出）。依次：校验 → 替换账本 → 打标签 → 生成历史，返回每个账户的匹配计数（与 labeller 打印的一致）、历史前后的账户数 / 商户数 / 行数，以及错误（例如账本里有 `categories.json` 没有的类别，逐个列出）。
+   - 错误和汇总一律不含文件名、账号、商户名、金额，与日志脱敏一致（ANZ、Kiwibank 的文件名以账号开头）。
+   - **防跨站请求**：只绑定本机挡不住你浏览器里打开的其他网页用表单 POST 到 `localhost`（简单请求不做跨域预检），可能替换账本或往 `data/raw/` 写垃圾。写数据的接口（`/api/categorize`、`/api/history`）要求自定义请求头 `X-Accountant-Client: 1`（带自定义头的跨域请求会先预检，服务端不放行），并检查 `Origin`（有的话）和 `Host` 只能是本机地址；不满足返回 403。`/upload` 不写数据，保留给 Slack bot，不加。
+   - 上传大小：流水沿用每个文件 5 MB、最多 20 个；账本单独限 20 MB（现在约 550 KB，每年约增长 250 KB）。写进接口文档。
+3. **保存上传的流水**：`/api/categorize` 每次把识别出账户**且解析成功**的流水保存到 `data/raw/<账户目录>/`（2026-11-28 决定：自动保存，不提供开关）；解析失败的不保存，否则这个账户以后每次打标签都会失败。目录名用 `accountSlug`，目录不存在时创建；目录名不以该账户的银行前缀开头时（labeller 靠前缀选解析器、靠 slug 找账户，账户名不以银行名开头就会这样）不保存，加一条警告。文件名 `upload-<UTC 时间到毫秒>Z-<内容 SHA-256 前 8 位>.csv`，不用原文件名（ASB 都叫 `Export.csv`，ANZ / Kiwibank 的含账号）：同一秒的两次请求不会互相覆盖，内容相同的重复上传落到同名文件（已存在就不再写）。写临时文件后原子改名。重复或日期重叠的上传无害：labeller 按天合并（设计决定 2）。汇总增加 `saved`（保存的文件数）。保存失败只加一条警告，CSV 照常返回。
+4. **更新历史**：
+   - 校验：能解析、有 `Account`、`Category`、`Date` 等列、日期是 `YYYY/MM/DD`（否则提示导出时选这个格式）、至少有一笔交易。不合格时什么都不改。
+   - 日期范围：新账本最早的日期晚于旧账本最早的日期时拒绝，什么都不改，说明两边的起始日期并提示导出全部日期；没有旧账本（第一次）时不检查。不和 `data/raw/` 里的流水比：流水常常比账本早开始几天（例如 ASB 流水从 2025-01-01、账本从 2025-01-02），会误拒完整的账本。例如误传“最近 90 天”的导出，打标签只能对上 90 天，`history.json` 会从约 4000 行掉到几百行，而接口仍报成功。返回结果突出历史行数的变化。
+   - 旧的 `raw/moneywiz.csv` 先移到 `data/backups/ledger/moneywiz-<UTC 时间到秒>Z.csv` 备份，再原子写入新账本（2026-11-28 决定）。备份不放在 `raw/`（AGENTS.md：`raw/` 下只有流水目录和 `moneywiz.csv`），不自动清理。现有的两份手动备份（`raw/moneywiz-2026-11-23.csv`、`raw/moneywiz-2026-11-24.csv`）也移过去（你已同意）。
+   - 中途失败：任何一个账户打标签失败就不生成历史，返回每个账户的错误（不含文件名）；生成历史失败时旧的 `history.json` 保留（已有行为）。此时账本已替换、历史未更新，这是允许的状态，返回结果写明 “History not updated”；修好原因（例如在 `categories.json` 加上类别）后重新上传同一份账本即可。进程在这期间被杀掉也一样处理：每个文件都是原子写入，重新上传就能恢复。
+   - 同一时间只允许一次更新历史（进程内标志），并发请求返回 409。服务每次上传重新读历史，更新完不用重启。
+   - 重新训练 ONNX 不在网页里做，仍用 `train-production` CLI。
+5. **Docker**：
+   - `packages/server/Dockerfile`：一个多阶段构建 core、labeller、categorizer 和 server，不依赖 base 镜像。根目录的 Dockerfile（base 镜像）留着，Slack bot 的 Dockerfile 还 `FROM base`，Slack 下线时一起删；句向量模型在构建时下载进镜像；categorizer 的 `models/` 也打进镜像作为默认，compose 把仓库的 `models/` 只读挂载到 `MODELS_DIR` 覆盖它。
+   - `docker-compose.yml`：服务 `server` 不映射宿主机端口，只在 compose 网络里给客户端访问；挂载 `config/` 只读、`data/` 读写（保存流水、写 labelled 和 `history.json`）；`OLLAMA_URL=http://host.docker.internal:11434`、`OLLAMA_MODEL` 从 `.env` 读；`extra_hosts: ["host.docker.internal:host-gateway"]`（Docker Desktop 本来就有这个名字，加上后换到 Linux 也能用，那时 Ollama 还要监听非本机地址）；`restart: unless-stopped`；`stop_grace_period: 200s`。阶段 6 再加入客户端服务。
+   - 使用说明写明：Docker Desktop 设为开机启动，否则 Mac 重启后服务不在。
+   - 本阶段为了验收，临时把 `server` 映射到 `127.0.0.1:3001`；阶段 6 改为只由客户端代理访问。
+6. **运行**：SIGTERM 时停止接收新请求，等进行中的请求完成再退出，最多 190 秒（开着 Ollama 的一次上传最长约 180 秒；`docker compose down` 默认只等 10 秒，所以 compose 设 `stop_grace_period: 200s`）；日志输出到 stdout；检查所有日志和错误响应，`error.message` 可能带出内容的地方改为固定文字。
+7. 部署 GCP 的 workflow 只能手动触发，改 Dockerfile 不会触发部署；照旧不触发。本地 Slack bot 改为调用 server 的 `/upload`（地址由 `CATEGORIZER_API_URL` 决定，代码不用改）。
+8. 文档：`docs/server-api.md`；`AGENTS.md` 的包结构、命令和架构；`docs/overview.md` 的图。
+
+**验收标准**
+
+- `docker compose up -d` 后容器启动，日志打印配置、历史和 Ollama 的状态；没有请求在处理时 `docker compose down` 几秒内正常退出。
+- 用 curl 调 `/api/categorize` 上传一批真实流水：返回的 CSV 与 CLI 的结果相同（Ollama 回答的波动除外）；流水保存到对应的 `data/raw/<账户目录>/`；容器里能连上宿主机的 Ollama（汇总没有 Ollama 警告）。
+- 用 curl 调 `/api/history` 上传一份真实账本：旧账本已备份到 `data/backups/ledger/`，历史更新，返回的计数与 `yarn refresh-history` 一致；上传日期格式不对的账本、或只含最近 90 天的账本时什么都不改并返回原因。
+- 不带 `X-Accountant-Client` 头、或 `Origin` 不是本机的写请求返回 403。
+- 训练出新模型后只重启容器就用上新模型。
+- 现有 CLI（`categorize`、`label-bank-statement`、`build-history`、`refresh-history`、`eval-all`）结果不变。
+- categorizer 和 labeller 不依赖 Express，也互不依赖；server 只通过它们的包入口使用它们。
+- 从局域网其他设备访问不了端口。
+- 日志、错误响应和汇总里没有文件名、账号、商户名、金额。
+- 用例用内存实现的存储和模拟的分类器做单元测试；接口有测试；`docs/server-api.md` 写好。
+
+### 阶段 6：网页客户端
+
+1. 新包 `packages/web-client`：Svelte 5 + Vite + Pico.css，TypeScript；不用 SvelteKit（服务端是 server）；不用 UI 组件库，页面特有的样式写在组件的 `<style>` 里（2026-11-28 决定）。界面用英文。
+2. 两个页面：
+   - **Categorize**：拖入或选择多个流水 → 显示每个文件识别到的账户（按“第几个文件”，不显示文件名）、汇总（各来源笔数、转账、未输出的转入、警告、导入提示）→ 下载 `money-wiz-<UTC 时间到秒>Z.csv`。处理期间显示进行中（Ollama 最多 3 分钟）。
+   - **Update history**：选择 MoneyWiz 导出的账本 → 更新 → 显示每个账户的匹配计数、商户数前后变化和错误。页面写明导出要求（所有账户、日期格式 `YYYY/MM/DD`）。
+   - 页头显示 `/api/status`：配置是否加载、Ollama 是否开启；请求失败时明确显示 “Server not reachable”（例如 Docker Desktop 没启动）。
+   - 所有写请求带 `X-Accountant-Client: 1` 头（阶段 5 的防跨站请求）。
+3. 调接口、格式化汇总等逻辑写成普通 TypeScript 函数，单独测试（Vitest）；组件只负责展示。
+4. 部署：构建出的静态文件由 compose 里的 `web-client` 服务提供（nginx），`/api` 转发给 `server`，代理超时不少于 5 分钟；`client_max_body_size 100m`（nginx 默认只收 1 MB；流水最多 20 个、每个 5 MB，加上账本）；`proxy_set_header Host $host`（原样传下 `Host`，否则 server 的本机地址检查会拒绝客户端的请求）；只有它映射到 `127.0.0.1`。页面和 API 同源，不需要 CORS。
+5. 处理结果不在服务端保存，只留在浏览器里，关掉页面就没了。
+
+**验收标准**
+
+- `docker compose up -d` 后在浏览器打开客户端，你本人用一个月的真实流水生成 CSV 并导入 MoneyWiz，余额正确；在 MoneyWiz 里处理完后导出账本，用网页更新历史成功。
+- Ollama 关掉时页头和汇总都有提示，CSV 照常生成。
+- 从局域网其他设备访问不了。
+- 之后下线 Slack bot 和 GCP 部署（2026-11-28 决定），单独提交。
 
 ## Backlog
 
 - 待确认交易的确认结果写回 `history.json`，下次直接命中。
-- 流水文件不经过聊天平台：本地文件夹或内网小网页上传，聊天只做通知。
-- Slack bot 和 GCP 部署下线（Discord 稳定后）。
+- 网页客户端第二批：余额核对（ASB、Kiwibank 流水自带余额，对不上时推测原因，例如没记的利息，并能只导出这些交易；ANZ 手动填余额），在页面上编辑类别说明、账户 notes 和识别文字（写入前由你确认），账本里出现 `accounts.json` 没有的账户时提示并建议识别文字。
+- 上传记录：每个账户最近上传覆盖到哪天，提醒久未上传或有缺口的账户。
+- labeller 用 `accounts.json` 的 `bank` 和 `moneyWizName` 定位账户，不再依赖“账户名以银行名开头、目录名等于 slug”的约定（阶段 5 只做检查和警告）。
 - 合并多家银行数据训练一个模型。
 - 比较其他本地模型（2026-11-24）：阶段 4 先用已有的 `qwen3.6:35b`。以后在商户分组评估集上比较 Gemma 4 26B、Qwen 3.6 27B dense（GGUF 版本支持 JSON schema）等，按准确率选，再看速度以及能否与简报 agent 共用同一个模型（64 GB 内存同时加载两个模型会比较紧）。模型由 `OLLAMA_MODEL` 决定，换模型不用改代码。
 - 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm、依赖版本精确锁定。
