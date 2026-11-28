@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules and patterns settled for this repository. `PLAN.md` holds the current plan and the reasons behind these rules; `CLAUDE.md` holds commands and architecture.
+Commands, architecture, and the rules and patterns settled for this repository. `PLAN.md` holds the current plan and the reasons behind these rules. `CLAUDE.md` only imports this file.
 
 ## Package structure
 
@@ -13,15 +13,172 @@ flowchart LR
 ```
 
 - `js-bank-statement-core`: pure functions that the labeller and the categorizer must share exactly. No I/O: callers read files and pass strings in.
-  - `src/transaction/`: the `Transaction` type, amount parsing (`amountToCents`) and calendar-date arithmetic (`daysBetween`, in UTC).
+  - `src/transaction/`: the `Transaction` type, amount parsing (`amountToCents`), calendar-date arithmetic (`daysBetween`, in UTC) and account numbers for comparing (`normalizeAccountNumber`, `accountDigits`).
   - `src/csv/`: the RFC 4180 reader (`parseCsv`, `readRecords`) and writer (`formatCsv`).
-  - `src/parsers/`: bank statement CSV text → `Transaction[]`, one parser per bank.
-  - `src/categories/`: category formatting and alias normalisation, `categories.json` validation.
-  - `src/payee/`: the merchant key.
-  - `src/labelled/`: the labelled CSV format, written by the labeller and read by evaluation (and by `train.py`, which reads the `Category`, `Payee`, `Memo` and `Tran Type` columns).
+  - `src/parsers/`: bank statement CSV text → `Transaction[]`, one parser per bank (`STATEMENT_PARSERS`, `isBank`), and the account numbers a statement names (`statementAccountNumbers`).
+  - `src/categories/`: category formatting and alias normalisation, `categories.json` validation (`formatCategory`, `normalizeCategory`, `parseCategoriesConfig`).
+  - `src/payee/`: the merchant key (`merchantKey`: `payeeKey` plus the counterparty account's digits).
+  - `src/statements/`: merging overlapping statement files per day (`mergeByDay`).
+  - `src/labelled/`: the labelled CSV format (`LABELLED_COLUMNS`, `formatLabelled`, `parseLabelled`, `labelledTransaction`, `labelledMerchantKey`), written by the labeller and read by evaluation (and by `train.py`, which reads the `Category`, `Payee`, `Memo` and `Tran Type` columns).
 - Anything that turns a bank statement into transactions, or normalises a category or payee, lives in core and nowhere else. Do not add a second implementation in a consuming package.
 - The Slack bot talks to the categorizer over HTTP and does not depend on core.
+
+### Package responsibilities and dependencies
+
+General principles (SOLID, pure functions, errors as values) come from the user's global coding preferences; these are how this repository applies them.
+
+- One responsibility per package:
+  - core: the shared domain (statements, CSV, categories, merchant key, labelled format). No I/O.
+  - labeller: labelling statements against the ledger. Library plus CLI.
+  - categorizer: classification and MoneyWiz CSV, history building, evaluation and training. Library plus CLIs.
+  - server (`packages/server`, from `PLAN.md` stage 5): the only HTTP service and the composition root: routes, use cases, storage implementations, config and environment. Until stage 5 the categorizer still hosts `/upload`.
+  - web-client (`packages/web-client`, stage 6): the UI. It talks to the server only through the API in `docs/server-api.md`.
+- Dependencies point one way: web-client → server → categorizer and labeller → core. The categorizer and the labeller do not depend on each other, and libraries never depend on Express or HTTP.
+- External boundaries are interfaces, so a new implementation is added without changing callers: classifiers (`Classifier`), and from stage 5 storage (statements, ledger, labelled data and history).
+- Logic that libraries share with the server (classifying statements, labelling, building history) is exposed as functions that take data and return results; reading and writing files stays with the caller (a CLI or the server).
+- A new feature is a new use case or a new implementation of an interface, not a new responsibility added to an existing module.
 - Core is consumed through its package entry (`js-bank-statement-core`), compiled to `dist/`. Jest in consuming packages maps the import to core's `src/`, so tests need no build. Everything else reads `dist/`: `label-bank-statement` and the categorizer's `dev` (nodemon also watches core's `src/`) rebuild core first; before `tsc --noEmit` in a consuming package, build core (`yarn workspace js-bank-statement-core build`, or `lerna run build` for everything in dependency order).
+
+## Commands
+
+### Install dependencies
+```sh
+yarn install
+```
+
+### Develop (hot reload with nodemon + ts-node)
+```sh
+# Categorizer service (port 3001)
+yarn workspace js-bank-statement-categorizer dev
+
+# Slack bot (port 3002)
+yarn workspace js-slack-bot dev
+```
+
+### Categorize without the server
+```sh
+# Statements (files or folders of .csv) → agent-context/money-wiz-<UTC time>Z.csv, summary printed.
+# Pass folders: ANZ and Kiwibank file names start with the account number.
+# Set OLLAMA_URL and OLLAMA_MODEL to use Ollama (also for dev and eval-all).
+yarn workspace js-bank-statement-categorizer categorize <file or folder...>
+```
+
+### Build TypeScript packages
+```sh
+# All packages in dependency order (core first)
+yarn lerna run build
+
+# Or one at a time; js-bank-statement-core must be built before the labeller or categorizer run outside jest
+yarn workspace js-bank-statement-core build
+yarn workspace js-bank-statement-categorizer build
+yarn workspace js-slack-bot build
+```
+
+### Test, typecheck, format
+```sh
+yarn workspace <package> test
+(cd packages/<package> && npx tsc --noEmit -p .)   # the categorizer builds with tsconfig.build.json
+npx prettier --check "packages/js-bank-statement-*/src/**/*.ts"
+```
+
+### Run labeller CLI
+```sh
+# Labels raw/<account dir>/*.csv with raw/moneywiz.csv (DATA_DIR, default <repo>/data); no args = all dirs
+yarn workspace js-bank-statement-labeller label-bank-statement [account-dir...]
+
+# First config/categories.json from raw/moneywiz.csv (never overwrites)
+yarn workspace js-bank-statement-labeller suggest-categories
+```
+
+### History and production models
+```sh
+# Labeller, then build-history (data/labelled → data/history.json)
+yarn refresh-history
+yarn workspace js-bank-statement-categorizer build-history
+
+# Train each bank's production ONNX model on all labelled rows, then copy it into the categorizer's models/
+yarn workspace js-bank-statement-categorizer train-production
+```
+
+### Evaluate the categorizer
+```sh
+# Split data/labelled into data/eval, train ONNX per bank in the transaction-modeller image, run the pipeline, report (data/eval/report.json)
+yarn workspace js-bank-statement-categorizer eval-all
+```
+
+### Build Docker images
+```sh
+# Base image (must be built first)
+yarn build:image:base
+
+# Service images
+yarn build:image:js-bank-statement-categorizer
+yarn build:image:js-slack-bot
+```
+
+### Transaction modeller (Jupyter, Docker only)
+```sh
+cd packages/transaction-modeller
+docker build -t transaction-modeller .
+docker run -p 8989:8888 --rm -v $(pwd)/notebooks:/home/jovyan/work transaction-modeller
+# Access at http://localhost:8989
+```
+
+## Architecture
+
+This is a Lerna monorepo with Yarn workspaces. Lerna only manages the `packages/js-*` packages (not `transaction-modeller`). Node modules are hoisted to the root. The current plan is in `PLAN.md`; an overview with diagrams is in `docs/overview.md`.
+
+### Pipeline overview
+
+```
+Bank statement CSV (ASB / ANZ / Kiwibank)
+  → [optional] js-bank-statement-labeller  — copies categories from existing ledger by date+amount match
+  → js-bank-statement-categorizer          — ML inference → Money Wiz CSV
+  → js-slack-bot                           — Slack UI: receives upload, calls categorizer, posts CSV back
+```
+
+### js-bank-statement-categorizer
+
+Express API on port 3001. Key design points:
+
+- `POST /upload` accepts one or more statements (multipart field `files`, in memory) and returns one MoneyWiz CSV, with the processing summary in the `X-Categorize-Summary` header (`src/categorize/`: identify → parse → `classifyBatch` → `src/money-wiz/`). The same steps run without the server via `yarn workspace js-bank-statement-categorizer categorize <file or folder...>`, which writes to `agent-context/`.
+- `src/pipeline/`: layered classification (`classifyTransactions`): interest and withholding tax (`src/bank-rules/`, fixed Tran Types), account rules (`src/account-rules/`, `config/accounts.json` identifiers), history per account and merchant key (`src/history/`, `data/history.json`), transfer-only Tran Types, then layer 3: ONNX and, when `OLLAMA_URL` and `OLLAMA_MODEL` are set, Ollama, combined by `combineOpinions` (both behind the `Classifier` interface in `src/classifiers/`). Uncertain rows become review results. Missing or invalid files skip their layer with a warning. Thresholds in `pipeline/thresholds.ts`.
+- `src/batch/` (`classifyBatch`) classifies several statements, each with its bank's layer-3 classifiers (`Layer3`: ONNX plus the upload's Ollama classifier), then `src/transfers/` (`decideTransfers`) outputs transfers between uploaded accounts on the outgoing side only, with same-batch pairing. `src/statements/` (`identifyStatement`) matches a statement to its account by account number (`accountNumber`, compared with core `normalizeAccountNumber`). Flow in `docs/categorizer-pipeline.md`.
+- `src/classifiers/onnx/`: `classifyWithOnnx(transactions, modelPath)` loads an ONNX session per model path on first use and caches it (a failed load is not cached); `/upload` uses `models/<bank>_transaction_classifier.onnx`. The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is a module-level promise `await`ed inside the function, so it is initialised once.
+- `src/classifiers/ollama/`: `ollamaClassifier(config)` for one upload: one `/api/chat` request per account and merchant key (no thinking, temperature 0, reply `{category, confident}` parsed strictly), a per-request timeout and an upload deadline, no retries. The prompt holds category descriptions, account notes and history examples; never account numbers or dates.
+- `src/money-wiz/`: the MoneyWiz CSV (`Account` from the identified statement, `Transfers` for transfers on the outgoing side, `[Review] ...` in `Description` for review rows, dates `YYYY-MM-DD`, `Currency: 'NZD'`, `Time: '9:00 AM'`, no `sep=,` row).
+- `src/eval/`: the evaluation CLI (`eval-all`): time and merchant splits of the labelled data, training through `transaction-modeller/train.py` in Docker, the full pipeline on the time split, threshold sweeps, metrics per account. Also `train-production`.
+- Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`, the class list). They are written by `train-production`, checked in and referenced relative to `__dirname`.
+
+### js-slack-bot
+
+Slack Bolt app on port 3002. Requires ngrok for local Slack webhook delivery.
+
+- `file_shared` event: downloads file from Slack, saves to `files/`, POSTs to categorizer, uploads resulting CSV back to the same channel, then deletes the temp file.
+- Skips files uploaded by the bot itself (prevents loops).
+- GCP auth: when `DEPLOYMENT_ENV=gcp`, fetches a Google Cloud identity token for IAM-authenticated calls to Cloud Run (`google-auth-library`).
+
+Required env vars (copy from `.env.example`):
+```
+SLACK_BOT_TOKEN
+SLACK_SIGNING_SECRET
+CATEGORIZER_API_URL
+DEPLOYMENT_ENV   # "local" or "gcp"
+```
+
+### js-bank-statement-labeller
+
+CLI only (no server). For each account directory `data/raw/<bank>-<account>/`: parses every statement with core and merges overlapping files per day, reads the account's rows from the all-accounts MoneyWiz export `data/raw/moneywiz.csv`, matches by date + amount (then ±3 days), and writes `data/labelled/<bank>-<account>.csv` with `Account`, `Category`, `Transfers` and `Counterparty Account` (Kiwibank only). `suggest-categories` writes the first `config/categories.json`.
+
+### transaction-modeller
+
+Python Jupyter environment (Docker only). `train.py` is the non-interactive training step used by evaluation. Trains a scikit-learn classifier on labeled transaction data using `sentence-transformers` embeddings, exports to ONNX via `skl2onnx`. The exported model and category JSON are then copied to `js-bank-statement-categorizer/models/` to update production inference.
+
+- Main notebook: `notebooks/ml-train-models.ipynb`. Set `bank = 'asb'` or `bank = 'anz'` in the config cell, then run all cells. Outputs `models/{bank}_transaction_classifier.onnx` + `models/{bank}_transaction_categories.json`.
+
+### TypeScript config
+
+All packages extend `tsconfig.base.json` (CommonJS, ES2017 target, strict but `noImplicitAny: false`). Each package compiles to its own `dist/` directory.
 
 ## Bank statements
 
@@ -63,7 +220,7 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 ## Config and data
 
 - `config/` (`CONFIG_DIR`): files the user maintains (`categories.json`, `accounts.json`). Gitignored except `*.example.json`, which hold made-up values and are checked by tests.
-- `data/` (`DATA_DIR`): all runtime data, contents gitignored. `data/raw/<bank>-<account-slug>/` holds bank statement CSVs under the names the bank gave them; their date ranges may overlap (merged per day, see `PLAN.md` design decision 2). The bank prefix picks the parser. Only statement directories and `moneywiz.csv` go under `raw/`. `data/legacy-moneywiz/` held the old single-account MoneyWiz exports for the stage 0 baseline; `raw/moneywiz.csv` replaced them and nothing reads them any more.
+- `data/` (`DATA_DIR`): all runtime data, contents gitignored. `data/raw/<bank>-<account-slug>/` holds bank statement CSVs under the names the bank gave them; their date ranges may overlap (merged per day, see `PLAN.md` design decision 2). The bank prefix picks the parser. Only statement directories and `moneywiz.csv` go under `raw/`. Ledger backups go to `data/backups/ledger/` (from `PLAN.md` stage 5). `data/legacy-moneywiz/` held the old single-account MoneyWiz exports for the stage 0 baseline; `raw/moneywiz.csv` replaced them and nothing reads them any more.
 - `agent-context/`: files exchanged with the user (samples, reports, drafts). Gitignored, never read by the app.
 - Packages do not store data in their own folders. Real financial data never goes into tests or fixtures; use made-up values.
 
@@ -87,5 +244,5 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 
 ## Deployment and transition
 
-- GCP is frozen at its current version: do not trigger the `Deploy js-bank-statement-categorizer` workflow. Slack keeps using that version until the Discord entry point is stable.
+- GCP is frozen at its current version: do not trigger the `Deploy js-bank-statement-categorizer` workflow. Slack keeps using that version until the local web client (`PLAN.md` stage 6) works.
 - New versions run in local Docker only. Adding core to the categorizer image is part of stage 5; until then the categorizer image is not expected to build.
