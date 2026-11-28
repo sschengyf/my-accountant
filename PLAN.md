@@ -509,7 +509,7 @@ flowchart LR
 
 ### 阶段 4：本地 LLM 分类器
 
-状态：代码完成（2026-11-24）；类别说明和 notes 已写入 `config/`（2026-11-25），待你试用。
+状态：已完成（2026-11-26，commits `c09d0c6`、`df74c00`）。你本人验收（2026-11-25～26）：开着 Ollama 上传 11/24 前后的新流水（ANZ、ASB 6 个账户）并导入，日常消费账户全部正确；第 3 层只用到 2 笔（1 笔待确认，LLM 和 ONNX 意见不同），新商家少，方案 C 的效果要以后再看。储蓄账户余额不对，原因不在本工具：你以前隔一段时间手动调余额，最后一次调整之后的利息和预扣税没记（ASB Budget、ASB Pool、ANZ budget、ANZ regular income、Kiwibank saving、Kiwibank reserver）。用 `categorize` 处理这些账户的流水，只导入利息和预扣税（银行规则分类），差额逐笔对上，所有账户余额都与银行一致。
 
 1. `Classifier` 接口，`OllamaClassifier` 实现（~~JSON schema~~ 提示里要求 JSON 并严格解析、输出规范化与校验、按商户键去重、单次超时与总截止时间）。
 2. 第 3 层组合：ONNX 和 Ollama 一起判断，规则见“第 3 层组合”（2026-11-24 改，原为降级链 Ollama → ONNX → 待确认）。
