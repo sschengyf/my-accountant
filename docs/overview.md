@@ -7,20 +7,23 @@ How the packages depend on each other, how data flows between them, and which co
 ```mermaid
 flowchart BT
   core["js-bank-statement-core<br/>Transaction, CSV, statement parsers,<br/>categories, merchant key, labelled format"]
-  labeller["js-bank-statement-labeller<br/>CLI: statements + ledger to labelled CSV"]
-  categorizer["js-bank-statement-categorizer<br/>HTTP upload, categorize CLI,<br/>build-history, eval, train-production"]
-  slack["js-slack-bot<br/>Slack to the categorizer"]
+  labeller["js-bank-statement-labeller<br/>library + CLI: statements + ledger to labelled CSV"]
+  categorizer["js-bank-statement-categorizer<br/>library + CLIs: categorize, build-history,<br/>eval, train-production"]
+  server["server<br/>HTTP: /api/categorize, /api/history, /upload"]
+  slack["js-slack-bot<br/>Slack to the server"]
   modeller["transaction-modeller<br/>Python in Docker: train.py, notebooks"]
 
   labeller --> core
   categorizer --> core
-  slack -.->|HTTP| categorizer
+  server --> categorizer
+  server --> labeller
+  slack -.->|HTTP| server
   categorizer -.->|runs train.py in Docker| modeller
 ```
 
 - `js-bank-statement-core` has no I/O and no dependencies on the other packages.
-- The labeller and the categorizer import core; they do not import each other. They share data through files: the labeller writes `data/labelled/`, the categorizer's `build-history` and evaluation read it.
-- The Slack bot only calls the categorizer over HTTP. `transaction-modeller` is not a workspace package; evaluation and `train-production` run its `train.py` in its Docker image.
+- The labeller and the categorizer import core; they do not import each other. The server imports both through their package entries and is the only package that knows HTTP. Outside the server they share data through files: the labeller writes `data/labelled/`, the categorizer's `build-history` and evaluation read it.
+- The web client (`PLAN.md` stage 6) will call the server over HTTP only. The Slack bot calls the server's `/upload` until it is retired. `transaction-modeller` is not a workspace package; evaluation and `train-production` run its `train.py` in its Docker image.
 
 ## Data flow
 
@@ -36,25 +39,25 @@ flowchart LR
   config["config/accounts.json<br/>config/categories.json"]
   csv["MoneyWiz CSV"]
 
-  bank -->|upload or categorize CLI| cat["categorizer"]
+  bank -->|"POST /api/categorize"| cat["server + categorizer"]
   config --> cat
   history --> cat
   models --> cat
   cat --> csv -->|import, fix review rows| mw
-  mw -->|export all accounts| ledger
-  bank -->|copied by hand| raw
+  cat -->|saves each statement| raw
+  mw -->|"export all accounts,<br/>POST /api/history"| ledger
   raw --> lab["labeller"]
   ledger --> lab
   lab --> labelled
-  labelled -->|build-history| history
+  labelled -->|build history| history
   labelled -->|train-production| models
   labelled -->|eval-all| report["data/eval/report.json"]
 ```
 
 Two loops:
 
-- **Every month**: statements → categorizer → MoneyWiz CSV → import into MoneyWiz, fix and confirm the `[Review]` rows there.
-- **Now and then** (refresh history): export the ledger to `data/raw/moneywiz.csv`, put the statements in `data/raw/<account>/`, run `yarn refresh-history` (labeller, then `build-history`). Retraining the ONNX models (`train-production`) and evaluation (`eval-all`) read the same labelled data.
+- **Every month**: statements → `POST /api/categorize` (or the `categorize` CLI) → MoneyWiz CSV → import into MoneyWiz, fix and confirm the `[Review]` rows there. The server keeps each statement in `data/raw/<account>/`.
+- **Now and then** (refresh history): export the ledger from MoneyWiz and `POST /api/history`: the server replaces `data/raw/moneywiz.csv` (the old one goes to `data/backups/ledger/`), labels every account and rebuilds `history.json`. `yarn refresh-history` does the same from the command line with files put in place by hand. Retraining the ONNX models (`train-production`) and evaluation (`eval-all`) read the same labelled data.
 
 ## Commands
 

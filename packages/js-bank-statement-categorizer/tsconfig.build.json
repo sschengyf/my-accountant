@@ -2,8 +2,15 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "rootDir": "./src"
+    "rootDir": "./src",
+    "declaration": true
   },
-  "include": ["src/**/*"],
-  "exclude": ["src/**/*.test.ts", "src/eval/**", "src/**/cli.ts"]
+  "include": [
+    "src/**/*"
+  ],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/eval/**",
+    "src/**/cli.ts"
+  ]
 }

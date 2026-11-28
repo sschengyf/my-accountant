@@ -52,8 +52,8 @@ describe('parseLedger', () => {
       ),
     );
     expect(result.ok && result.invalidRows).toEqual([
-      { account: 'A', error: 'MoneyWiz export row 1: date is not YYYY/MM/DD.' },
-      { account: 'B', error: 'MoneyWiz export row 2: unrecognised amount.' },
+      { account: 'A', kind: 'date', error: 'MoneyWiz export row 1: date is not YYYY/MM/DD.' },
+      { account: 'B', kind: 'amount', error: 'MoneyWiz export row 2: unrecognised amount.' },
     ]);
     expect(result.ok && result.rows.map((row) => row.account)).toEqual(['C']);
   });

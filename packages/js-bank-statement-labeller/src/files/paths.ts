@@ -1,6 +1,6 @@
 import path from 'path';
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 
 export function dataDirFrom(dataDirEnv: string | undefined): string {
   return dataDirEnv ? path.resolve(dataDirEnv) : path.join(REPO_ROOT, 'data');

@@ -1,7 +1,7 @@
 import path from 'path';
 import { configDirFrom, dataDirFrom, labelledPath, ledgerPath, statementDir } from './paths';
 
-const repoRoot = path.resolve(__dirname, '..', '..', '..');
+const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
 
 describe('dataDirFrom', () => {
   it('defaults to the repository data directory', () => {

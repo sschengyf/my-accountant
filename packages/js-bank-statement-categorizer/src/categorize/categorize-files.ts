@@ -20,8 +20,12 @@ export type CategorizeDeps = {
 // Each bank's layer-3 classifiers for one upload, and what the summary should say about them.
 export type UploadClassifiers = { layer3For: (bank: Bank) => Layer3; warnings: string[] };
 
+// A file that was identified and parsed: its position in the upload, its account and bank, and
+// whether its text was not UTF-8 (characters were replaced while decoding).
+export type AcceptedFile = { file: number; account: string; bank: Bank; notUtf8: boolean };
+
 export type CategorizeResult =
-  | { ok: true; csv: string; summary: Summary }
+  | { ok: true; csv: string; summary: Summary; accepted: AcceptedFile[] }
   | { ok: false; summary: Summary };
 
 const NO_ACCOUNTS =
@@ -86,5 +90,13 @@ export async function categorizeFiles(
       decisions: decisions[i],
     })),
   );
-  return { ok: true, csv, summary: buildSummary(results, statements, decisions, warnings) };
+  const accepted = read.flatMap((r, file) =>
+    r.ok ? [{ file, account: r.account, bank: r.bank, notUtf8: notUtf8(files[file].text) }] : [],
+  );
+  return {
+    ok: true,
+    csv,
+    summary: buildSummary(results, statements, decisions, warnings),
+    accepted,
+  };
 }

@@ -3,8 +3,7 @@ import path from 'path';
 import { parseCategoriesConfig } from 'js-bank-statement-core';
 import { suggestCategories } from './categories';
 import { parseLedger } from './ledger';
-import { writeFileAtomic } from './output';
-import { configDirFrom, dataDirFrom, ledgerPath } from './paths';
+import { configDirFrom, dataDirFrom, ledgerPath, writeFileAtomic } from './files';
 
 function exitWithError(message: string): never {
   console.error(message);

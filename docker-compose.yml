@@ -1,0 +1,26 @@
+# The local service. Start with `docker compose up -d`, stop with `docker compose down`.
+# Set Docker Desktop to start at login, or the service is not running after the Mac restarts.
+services:
+  server:
+    build:
+      context: .
+      dockerfile: packages/server/Dockerfile
+    image: my-accountant-server
+    # Stage 5 only, for testing with curl: 127.0.0.1 so other devices cannot reach it. Stage 6
+    # removes this and the web client proxies /api instead.
+    ports:
+      - '127.0.0.1:3001:3001'
+    environment:
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.6:35b}
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+      # Retrained models (train-production) are used after `docker compose restart`.
+      - ./packages/js-bank-statement-categorizer/models:/models:ro
+    # Docker Desktop provides host.docker.internal; this also makes it work on Linux.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    restart: unless-stopped
+    # An upload with Ollama can take about 3 minutes; the server waits up to 190 s for it.
+    stop_grace_period: 200s

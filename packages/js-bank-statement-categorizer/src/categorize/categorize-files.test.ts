@@ -108,6 +108,10 @@ describe('categorizeFiles', () => {
       ],
     ]);
     expect(calls).toEqual(['asb']);
+    expect(result.accepted).toEqual([
+      { file: 0, account: 'Mock Company', bank: 'asb', notUtf8: false },
+      { file: 1, account: 'Mock Everyday', bank: 'kiwibank', notUtf8: false },
+    ]);
     expect(result.summary).toMatchObject({
       files: [
         { account: 'Mock Company', rows: 2 },
@@ -126,7 +130,10 @@ describe('categorizeFiles', () => {
       ],
       deps(),
     );
-    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.summary));
+    expect(result.accepted).toEqual([
+      { file: 1, account: 'Mock Company', bank: 'asb', notUtf8: false },
+    ]);
     expect(result.summary.files).toEqual([
       {
         error: 'No account number found. For ANZ, upload the file with the name the bank gave it.',
@@ -249,5 +256,6 @@ describe('categorizeFiles', () => {
     expect(result.summary.warnings).toContain(
       'File 1 (Mock Company): not UTF-8, some characters were replaced.',
     );
+    expect(result.ok && result.accepted[0].notUtf8).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-// The statement directory of a MoneyWiz account: `ASB Functor Limited` → `asb-functor-limited`.
+// The statement directory under data/raw/ of a MoneyWiz account: `ASB Functor Limited` → `asb-functor-limited`.
 export function accountSlug(accountName: string): string {
   return accountName
     .toLowerCase()

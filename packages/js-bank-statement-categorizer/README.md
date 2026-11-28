@@ -1,6 +1,6 @@
 # `js-bank-statement-categorizer`
 
-This service is to categorize the bank statement transactions by trained model.
+Categorizes bank statement transactions into a MoneyWiz CSV, and builds the history it uses. A library plus CLIs: the HTTP service is [`packages/server`](../server/README.md), which calls `categorizeFiles` and the history functions through this package's entry (`src/index.ts`).
 
 ## Supported banks
 
@@ -13,7 +13,7 @@ This service is to categorize the bank statement transactions by trained model.
 ## Daily use
 
 1. Export statements from the banks as CSV, keeping the file names the banks give them (ANZ statements name the account only in the file name).
-2. Upload any number of them, for any accounts and dates, in one go: `POST /upload` with the multipart field `files`, or without the server:
+2. Upload any number of them, for any accounts and dates, in one go: to the server (`POST /api/categorize`, see [`docs/server-api.md`](../../docs/server-api.md)), or without the server:
 
    ```sh
    yarn workspace js-bank-statement-categorizer categorize data/raw/anz-go/ path/to/statement.csv
@@ -23,13 +23,13 @@ This service is to categorize the bank statement transactions by trained model.
 3. Import the CSV into MoneyWiz with the date format `YYYY-MM-DD`. Where dates overlap with earlier imports, MoneyWiz lists duplicates; the default Clear & Reconcile is fine.
 4. In MoneyWiz, search for `[Review]`, set the category or transfer (or delete the row, for an incoming transfer already imported from the other account), and clear the note.
 
-## `POST /upload`
+## What a run needs
 
-Multipart field `files` (one or more statements; the single `file` field older clients send also works), at most 20 files of 5 MB, kept in memory. Each statement's account and bank come from the statement itself (`src/statements/`), so no query parameters are needed (`bank` and `account` are ignored). The response is one MoneyWiz CSV (`Account`, `Transfers`, `Description`, `Payee`, `Category`, `Date` as `YYYY-MM-DD`, `Time`, `Amount`, `Currency`), with the processing summary as JSON in the `X-Categorize-Summary` header: per file the account (or why it was skipped), rows by source, transfers, incoming transfers left out by account, warnings and import hints. Counts and account names only; at most 4 KB. Overlapping files of one account are merged by day, so shared days are written once. A file that cannot be identified or parsed is skipped and listed; with none left the response is `400` with the summary. The service needs `config/` (set `CONFIG_DIR` in a container): without `accounts.json` no statement can be matched to an account. Each bank needs its trained ONNX model in `models/` (e.g. `kiwibank_transaction_classifier.onnx`). `config/` and `history.json` are read for every upload, so changes apply to the next one; the service logs at startup whether they loaded (counts only) and whether Ollama is configured.
+Each statement's account and bank come from the statement itself (`src/statements/`). `config/` (`CONFIG_DIR`) must hold `accounts.json`, or no statement can be matched to an account. Each bank needs its trained ONNX model in `MODELS_DIR` (default `models/`, e.g. `kiwibank_transaction_classifier.onnx`). `config/` and `history.json` are read for every upload, so changes apply to the next one. Overlapping files of one account are merged by day, so shared days are written once; a file that cannot be identified or parsed is skipped and listed in the summary. The summary holds counts and account names only.
 
 ## Classification pipeline
 
-`src/pipeline/` classifies a statement in layers: interest and withholding tax (`src/bank-rules/`, fixed Tran Types), account rules (`config/accounts.json` identifiers), history per account and merchant key (`DATA_DIR/history.json`), then ONNX and, when configured, a local LLM through Ollama for the rest, judging together; anything uncertain goes to review. `src/batch/` runs it over several statements at once and then decides transfers across the batch (`src/transfers/`): transfers between uploaded accounts are output on the outgoing side only, with same-batch pairing. `src/statements/` tells which uploaded account a statement belongs to, by the account number in it (ASB header, Kiwibank column, the bank's original file name for ANZ). `src/categorize/` runs a batch of uploaded files end to end for `/upload` and the `categorize` command, and `src/money-wiz/` writes the CSV, with `[Review] ...` descriptions for review rows. See [`docs/categorizer-pipeline.md`](../../docs/categorizer-pipeline.md) for the flow, and `config/accounts.example.json` for the accounts format (an account with a `bank` needs an `accountNumber` for its statements to be identified). Thresholds are constants in `src/pipeline/thresholds.ts` (history 0.6, ONNX 0.5), chosen with `eval-all`.
+`src/pipeline/` classifies a statement in layers: interest and withholding tax (`src/bank-rules/`, fixed Tran Types), account rules (`config/accounts.json` identifiers), history per account and merchant key (`DATA_DIR/history.json`), then ONNX and, when configured, a local LLM through Ollama for the rest, judging together; anything uncertain goes to review. `src/batch/` runs it over several statements at once and then decides transfers across the batch (`src/transfers/`): transfers between uploaded accounts are output on the outgoing side only, with same-batch pairing. `src/statements/` tells which uploaded account a statement belongs to, by the account number in it (ASB header, Kiwibank column, the bank's original file name for ANZ). `src/categorize/` runs a batch of uploaded files end to end for the server and the `categorize` command, and `src/money-wiz/` writes the CSV, with `[Review] ...` descriptions for review rows. See [`docs/categorizer-pipeline.md`](../../docs/categorizer-pipeline.md) for the flow, and `config/accounts.example.json` for the accounts format (an account with a `bank` needs an `accountNumber` for its statements to be identified). Thresholds are constants in `src/pipeline/thresholds.ts` (history 0.6, ONNX 0.5), chosen with `eval-all`.
 
 ## Ollama
 

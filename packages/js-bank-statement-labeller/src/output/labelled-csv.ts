@@ -1,13 +1,13 @@
-import { formatLabelled, Transaction } from 'js-bank-statement-core';
+import { LabelledRow, Transaction } from 'js-bank-statement-core';
 import { Match } from '../matching';
 
 // One row per statement transaction; Category and Transfers stay empty unless matched.
-export function labelledCsv(
+export function labelledRows(
   transactions: Transaction[],
   matches: Match[],
   account: string,
-): string {
-  const rows = transactions.map((tx, i) => {
+): LabelledRow[] {
+  return transactions.map((tx, i) => {
     const match = matches[i];
     const label = 'label' in match ? match.label : { category: '', transfers: '' };
     return {
@@ -22,5 +22,4 @@ export function labelledCsv(
       'Counterparty Account': tx.counterpartyAccount ?? '',
     };
   });
-  return formatLabelled(rows);
 }

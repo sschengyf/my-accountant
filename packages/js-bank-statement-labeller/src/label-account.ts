@@ -1,18 +1,28 @@
-import { isBank, mergeByDay, STATEMENT_PARSERS } from 'js-bank-statement-core';
-import { accountSlug, InvalidLedgerRow, isUnlabelled, LedgerRow } from './ledger';
+import {
+  accountSlug,
+  formatLabelled,
+  isBank,
+  LabelledRow,
+  mergeByDay,
+  STATEMENT_PARSERS,
+} from 'js-bank-statement-core';
+import { InvalidLedgerRow, isUnlabelled, LedgerRow } from './ledger';
 import { matchLedger } from './matching';
-import { labelledCsv, summarize, Summary, writeFileAtomic } from './output';
-import { labelledPath, statementDir } from './paths';
-import { readStatements } from './statements';
+import { labelledRows, summarize, Summary } from './output';
+import { parseStatements, StatementText } from './statements';
 
-export type AccountResult = { ok: true; summary: Summary } | { ok: false; error: string };
+export type AccountResult =
+  | { ok: true; rows: LabelledRow[]; csv: string; summary: Summary }
+  | { ok: false; error: string };
 
-// Labels one account directory (raw/<bank>-<account slug>/) and writes labelled/<dir>.csv.
+// Labels one account directory (raw/<bank>-<account slug>/): its statements are merged by day
+// and matched with the account's ledger rows, giving the labelled rows and their CSV. No I/O: the
+// caller reads the statements and writes labelled/<dir>.csv.
 // The bank prefix picks the parser; the MoneyWiz account is the one whose slug is the dir name.
 export function labelAccount(
   accountDir: string,
   ledger: { rows: LedgerRow[]; invalidRows: InvalidLedgerRow[] },
-  dataDir: string,
+  statementTexts: StatementText[],
 ): AccountResult {
   const bank = accountDir.split('-')[0];
   if (!isBank(bank)) {
@@ -31,7 +41,7 @@ export function labelAccount(
   const invalid = ledger.invalidRows.find((row) => row.account === account);
   if (invalid) return { ok: false, error: invalid.error };
 
-  const statements = readStatements(statementDir(dataDir, accountDir), STATEMENT_PARSERS[bank]);
+  const statements = parseStatements(statementTexts, STATEMENT_PARSERS[bank]);
   if (!statements.ok) return statements;
 
   const transactions = mergeByDay(statements.files);
@@ -39,12 +49,11 @@ export function labelAccount(
   const accountLedger = accountRows.filter((row) => !isUnlabelled(row));
   const result = matchLedger(transactions, accountLedger);
 
-  writeFileAtomic(
-    labelledPath(dataDir, accountDir),
-    labelledCsv(transactions, result.matches, account),
-  );
+  const rows = labelledRows(transactions, result.matches, account);
   return {
     ok: true,
+    rows,
+    csv: formatLabelled(rows),
     summary: summarize(transactions, result, {
       statementFiles: statements.files.length,
       ledgerRows: accountLedger.length,

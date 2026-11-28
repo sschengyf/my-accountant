@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { labelledRow } from '../../test/fixtures/labelled-row';
-import { writeHistory } from './write-history';
+import { historyFromLabelled, writeHistory } from './write-history';
 
 const categories = { categories: [{ name: 'Groceries' }], aliases: {} };
 
@@ -34,5 +34,14 @@ describe('writeHistory', () => {
       error: 'Categories not in categories.json: Made Up.',
     });
     expect(fs.readFileSync(historyFile(), 'utf-8')).toBe('previous');
+  });
+});
+
+describe('historyFromLabelled', () => {
+  it('builds the history without writing anything', () => {
+    const result = historyFromLabelled([{ bank: 'anz', rows: [labelledRow()] }], categories);
+    expect(result.ok && result.history.accounts).toEqual({
+      'Mock Account': { 'mock store': { categories: { Groceries: 1 }, transfers: {} } },
+    });
   });
 });

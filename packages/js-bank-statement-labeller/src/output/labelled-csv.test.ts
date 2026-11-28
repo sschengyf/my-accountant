@@ -1,6 +1,6 @@
-import { parseCsv, Transaction } from 'js-bank-statement-core';
+import { formatLabelled, parseCsv, Transaction } from 'js-bank-statement-core';
 import { Match } from '../matching';
-import { labelledCsv } from './labelled-csv';
+import { labelledRows } from './labelled-csv';
 
 const tx = (Payee: string, Amount = '-1.00', type = 'EFTPOS'): Transaction => ({
   Date: '2026/11/10',
@@ -25,9 +25,9 @@ const transactions = [
   tx('', '0.42', 'INTEREST'),
 ];
 
-describe('labelledCsv', () => {
+describe('labelledRows', () => {
   it('writes one row per transaction with Account, Category, Transfers and Counterparty Account', () => {
-    const csv = labelledCsv(transactions, matches, 'Mock Account');
+    const csv = formatLabelled(labelledRows(transactions, matches, 'Mock Account'));
     expect(csv.startsWith('﻿')).toBe(true);
     const parsed = parseCsv(csv);
     expect(parsed.ok && parsed.rows.slice(0, 3)).toEqual([

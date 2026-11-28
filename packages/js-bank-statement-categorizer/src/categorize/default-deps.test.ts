@@ -22,11 +22,14 @@ describe('defaultDeps', () => {
     expect(anz.secondOpinion).toBe(asb.secondOpinion);
     expect(asb.classifier).not.toBe(anz.classifier);
     expect(upload.warnings).toEqual([]);
+    expect(deps.ollamaModel).toBe('mock-model');
     expect(deps.classifiersForUpload().layer3For('asb').secondOpinion).not.toBe(asb.secondOpinion);
   });
 
   it('uses ONNX only and says so without OLLAMA_URL and OLLAMA_MODEL', () => {
-    const upload = defaultDeps(env).classifiersForUpload();
+    const deps = defaultDeps(env);
+    const upload = deps.classifiersForUpload();
+    expect(deps.ollamaModel).toBeUndefined();
     expect(upload.layer3For('asb').secondOpinion).toBeUndefined();
     expect(upload.warnings).toEqual([OLLAMA_NOT_CONFIGURED]);
   });

@@ -1,6 +1,6 @@
 # Categorizer pipeline
 
-How the categorizer decides, for each bank statement row, whether it is a transfer, which category it has, or that you should review it, and which rows are output at all. Code is in `packages/js-bank-statement-categorizer/src/`. `POST /upload` and the `categorize` command run it through `src/categorize/`; evaluation runs the same pipeline and batch step.
+How the categorizer decides, for each bank statement row, whether it is a transfer, which category it has, or that you should review it, and which rows are output at all. Code is in `packages/js-bank-statement-categorizer/src/`. The server (`POST /api/categorize`, `POST /upload`) and the `categorize` command run it through `src/categorize/`; evaluation runs the same pipeline and batch step.
 
 ## Data flow
 

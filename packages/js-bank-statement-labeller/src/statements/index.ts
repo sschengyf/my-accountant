@@ -1,2 +1,2 @@
-export { readStatements } from './read-statements';
-export type { StatementsResult } from './read-statements';
+export { parseStatements } from './parse-statements';
+export type { StatementsResult, StatementText } from './parse-statements';

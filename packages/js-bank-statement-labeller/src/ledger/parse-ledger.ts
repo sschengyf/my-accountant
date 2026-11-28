@@ -16,8 +16,9 @@ export const isUnlabelled = (row: Pick<LedgerRow, 'category' | 'transfers'>) =>
   row.category === '' && row.transfers === '';
 
 // A row that cannot be read fails only its own account; the export also holds accounts
-// that are never labelled.
-export type InvalidLedgerRow = { account: string; error: string };
+// that are never labelled. `kind` tells a wrong date format (the export settings) from an
+// unreadable amount.
+export type InvalidLedgerRow = { account: string; kind: 'date' | 'amount'; error: string };
 
 export type LedgerResult =
   | { ok: true; rows: LedgerRow[]; invalidRows: InvalidLedgerRow[] }
@@ -40,17 +41,18 @@ export function parseLedger(text: string): LedgerResult {
   for (const [index, col] of result.records.entries()) {
     if (col('Name')) continue;
     const cents = amountToCents(col('Amount'));
-    const invalid = (problem: string) =>
+    const invalid = (kind: InvalidLedgerRow['kind'], problem: string) =>
       invalidRows.push({
         account: col('Account'),
+        kind,
         error: `MoneyWiz export row ${index + 1}: ${problem}.`,
       });
     if (!DATE_PATTERN.test(col('Date'))) {
-      invalid('date is not YYYY/MM/DD');
+      invalid('date', 'date is not YYYY/MM/DD');
       continue;
     }
     if (cents === undefined) {
-      invalid('unrecognised amount');
+      invalid('amount', 'unrecognised amount');
       continue;
     }
     rows.push({

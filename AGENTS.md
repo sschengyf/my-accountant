@@ -9,7 +9,9 @@ flowchart LR
   CORE["js-bank-statement-core"]
   L["js-bank-statement-labeller"] --> CORE
   C["js-bank-statement-categorizer"] --> CORE
-  S["js-slack-bot"] -.->|HTTP| C
+  SRV["server"] --> C
+  SRV --> L
+  S["js-slack-bot"] -.->|HTTP /upload| SRV
 ```
 
 - `js-bank-statement-core`: pure functions that the labeller and the categorizer must share exactly. No I/O: callers read files and pass strings in.
@@ -21,7 +23,7 @@ flowchart LR
   - `src/statements/`: merging overlapping statement files per day (`mergeByDay`).
   - `src/labelled/`: the labelled CSV format (`LABELLED_COLUMNS`, `formatLabelled`, `parseLabelled`, `labelledTransaction`, `labelledMerchantKey`), written by the labeller and read by evaluation (and by `train.py`, which reads the `Category`, `Payee`, `Memo` and `Tran Type` columns).
 - Anything that turns a bank statement into transactions, or normalises a category or payee, lives in core and nowhere else. Do not add a second implementation in a consuming package.
-- The Slack bot talks to the categorizer over HTTP and does not depend on core.
+- The Slack bot talks to the server over HTTP (`/upload`) and does not depend on core.
 
 ### Package responsibilities and dependencies
 
@@ -31,13 +33,14 @@ General principles (SOLID, pure functions, errors as values) come from the user'
   - core: the shared domain (statements, CSV, categories, merchant key, labelled format). No I/O.
   - labeller: labelling statements against the ledger. Library plus CLI.
   - categorizer: classification and MoneyWiz CSV, history building, evaluation and training. Library plus CLIs.
-  - server (`packages/server`, from `PLAN.md` stage 5): the only HTTP service and the composition root: routes, use cases, storage implementations, config and environment. Until stage 5 the categorizer still hosts `/upload`.
+  - server (`packages/server`): the only HTTP service and the composition root: routes, use cases, storage implementations, config and environment.
   - web-client (`packages/web-client`, stage 6): the UI. It talks to the server only through the API in `docs/server-api.md`.
 - Dependencies point one way: web-client → server → categorizer and labeller → core. The categorizer and the labeller do not depend on each other, and libraries never depend on Express or HTTP.
-- External boundaries are interfaces, so a new implementation is added without changing callers: classifiers (`Classifier`), and from stage 5 storage (statements, ledger, labelled data and history).
+- External boundaries are interfaces, so a new implementation is added without changing callers: classifiers (`Classifier`) and storage (`StatementStore`, `LedgerStore`, `HistoryStore` in the server).
 - Logic that libraries share with the server (classifying statements, labelling, building history) is exposed as functions that take data and return results; reading and writing files stays with the caller (a CLI or the server).
 - A new feature is a new use case or a new implementation of an interface, not a new responsibility added to an existing module.
-- Core is consumed through its package entry (`js-bank-statement-core`), compiled to `dist/`. Jest in consuming packages maps the import to core's `src/`, so tests need no build. Everything else reads `dist/`: `label-bank-statement` and the categorizer's `dev` (nodemon also watches core's `src/`) rebuild core first; before `tsc --noEmit` in a consuming package, build core (`yarn workspace js-bank-statement-core build`, or `lerna run build` for everything in dependency order).
+- Library packages (core, labeller, categorizer) are consumed through their package entry, compiled to `dist/` with type declarations; `src/index.ts` exports only the public API, and CLIs live in their own files (`cli.ts`). Jest in consuming packages maps the imports to the packages' `src/`, so tests need no build. Everything else reads `dist/`: the CLIs rebuild core first, the server's `dev` builds core, labeller and categorizer (nodemon watches their `src/`); before `tsc --noEmit` in a consuming package, build its dependencies (`yarn lerna run build` builds everything in dependency order).
+- `@xenova/transformers` is an ES module that jest cannot load: the categorizer's tests mock its ONNX module, and the server's jest maps it to `test/transformers-stub.ts`.
 
 ## Commands
 
@@ -46,10 +49,20 @@ General principles (SOLID, pure functions, errors as values) come from the user'
 yarn install
 ```
 
+### Run the server
+```sh
+# In Docker (config/ read-only, data/ and models mounted; Ollama on the host), port 3001 on 127.0.0.1
+docker compose up -d
+docker compose logs -f server
+docker compose down
+docker compose build        # after code changes; `docker compose restart` after train-production
+
+# Without Docker, hot reload (nodemon + ts-node)
+OLLAMA_URL=http://localhost:11434 OLLAMA_MODEL=qwen3.6:35b yarn workspace server dev
+```
+
 ### Develop (hot reload with nodemon + ts-node)
 ```sh
-# Categorizer service (port 3001)
-yarn workspace js-bank-statement-categorizer dev
 
 # Slack bot (port 3002)
 yarn workspace js-slack-bot dev
@@ -108,11 +121,10 @@ yarn workspace js-bank-statement-categorizer eval-all
 
 ### Build Docker images
 ```sh
-# Base image (must be built first)
-yarn build:image:base
+# The server: docker compose build (packages/server/Dockerfile)
 
-# Service images
-yarn build:image:js-bank-statement-categorizer
+# Slack bot (until it is retired): base image first
+yarn build:image:base
 yarn build:image:js-slack-bot
 ```
 
@@ -126,7 +138,7 @@ docker run -p 8989:8888 --rm -v $(pwd)/notebooks:/home/jovyan/work transaction-m
 
 ## Architecture
 
-This is a Lerna monorepo with Yarn workspaces. Lerna only manages the `packages/js-*` packages (not `transaction-modeller`). Node modules are hoisted to the root. The current plan is in `PLAN.md`; an overview with diagrams is in `docs/overview.md`.
+This is a Lerna monorepo with Yarn workspaces. Lerna manages the `packages/js-*` packages and `packages/server` (not `transaction-modeller`). Node modules are hoisted to the root. The current plan is in `PLAN.md`; an overview with diagrams is in `docs/overview.md`.
 
 ### Pipeline overview
 
@@ -134,21 +146,31 @@ This is a Lerna monorepo with Yarn workspaces. Lerna only manages the `packages/
 Bank statement CSV (ASB / ANZ / Kiwibank)
   → [optional] js-bank-statement-labeller  — copies categories from existing ledger by date+amount match
   → js-bank-statement-categorizer          — ML inference → Money Wiz CSV
-  → js-slack-bot                           — Slack UI: receives upload, calls categorizer, posts CSV back
+  → server                                 — HTTP: /api/categorize, /api/history, /upload
+  → js-slack-bot                           — Slack UI: receives upload, calls /upload, posts CSV back
 ```
+
+### server
+
+Express service on port 3001 (`packages/server`), the composition root: `src/index.ts` reads the environment (`CONFIG_DIR`, `DATA_DIR`, `MODELS_DIR`, `PORT`, `OLLAMA_URL`, `OLLAMA_MODEL`) and wires the stores and use cases into the HTTP app. API contract: `docs/server-api.md`.
+
+- `src/use-cases/`: `categorizeStatements` (categorizer's `categorizeFiles`, then each identified and parsed statement saved to `data/raw/<account slug>/upload-<content hash>.csv`) and `refreshHistory` (validate the ledger, label every account and build the history in memory, then back up and replace `raw/moneywiz.csv` and write the labelled files and `history.json`; a failed refresh changes nothing, and accounts not in the ledger yet are skipped). Both take their stores and functions as arguments.
+- `src/storage/`: the `StatementStore`, `LedgerStore` and `HistoryStore` interfaces and their file implementations in `DATA_DIR` (ledger backups in `data/backups/ledger/`). Use-case tests use the in-memory stores in `test/memory-stores.ts`.
+- `src/http/`: `createApp(deps)` with `/health`, `GET /api/status`, `POST /api/categorize`, `POST /api/history` and the Slack bot's `POST /upload` (saves nothing); `localHost` checks `Host` on every `/api` route and `localOnly` guards the writing endpoints (header `X-Accountant-Client: 1`, local `Origin`); `shutDown` finishes requests in progress on SIGTERM (up to 190 s).
+- Docker: `packages/server/Dockerfile` (multi-stage, the sentence embedder downloaded at build time) and `docker-compose.yml` at the root.
 
 ### js-bank-statement-categorizer
 
-Express API on port 3001. Key design points:
+Library plus CLIs; the server uses its package entry (`src/index.ts`). Key design points:
 
-- `POST /upload` accepts one or more statements (multipart field `files`, in memory) and returns one MoneyWiz CSV, with the processing summary in the `X-Categorize-Summary` header (`src/categorize/`: identify → parse → `classifyBatch` → `src/money-wiz/`). The same steps run without the server via `yarn workspace js-bank-statement-categorizer categorize <file or folder...>`, which writes to `agent-context/`.
+- `categorizeFiles` (`src/categorize/`) turns uploaded statements into one MoneyWiz CSV and the processing summary: identify → parse → `classifyBatch` → `src/money-wiz/`; it also returns which files were accepted. `defaultDeps(env)` gives it config and history read for each upload, ONNX models from `MODELS_DIR` (default `models/`) and Ollama when configured. The same steps run without the server via `yarn workspace js-bank-statement-categorizer categorize <file or folder...>`, which writes to `agent-context/`.
 - `src/pipeline/`: layered classification (`classifyTransactions`): interest and withholding tax (`src/bank-rules/`, fixed Tran Types), account rules (`src/account-rules/`, `config/accounts.json` identifiers), history per account and merchant key (`src/history/`, `data/history.json`), transfer-only Tran Types, then layer 3: ONNX and, when `OLLAMA_URL` and `OLLAMA_MODEL` are set, Ollama, combined by `combineOpinions` (both behind the `Classifier` interface in `src/classifiers/`). Uncertain rows become review results. Missing or invalid files skip their layer with a warning. Thresholds in `pipeline/thresholds.ts`.
 - `src/batch/` (`classifyBatch`) classifies several statements, each with its bank's layer-3 classifiers (`Layer3`: ONNX plus the upload's Ollama classifier), then `src/transfers/` (`decideTransfers`) outputs transfers between uploaded accounts on the outgoing side only, with same-batch pairing. `src/statements/` (`identifyStatement`) matches a statement to its account by account number (`accountNumber`, compared with core `normalizeAccountNumber`). Flow in `docs/categorizer-pipeline.md`.
-- `src/classifiers/onnx/`: `classifyWithOnnx(transactions, modelPath)` loads an ONNX session per model path on first use and caches it (a failed load is not cached); `/upload` uses `models/<bank>_transaction_classifier.onnx`. The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is a module-level promise `await`ed inside the function, so it is initialised once.
+- `src/classifiers/onnx/`: `classifyWithOnnx(transactions, modelPath)` loads an ONNX session per model path on first use and caches it (a failed load is not cached); the server uses `<MODELS_DIR>/<bank>_transaction_classifier.onnx`. The sentence embedder (`Xenova/all-MiniLM-L6-v2`) is loaded on first use and kept (a failed load is not), so importing the categorizer stays cheap.
 - `src/classifiers/ollama/`: `ollamaClassifier(config)` for one upload: one `/api/chat` request per account and merchant key (no thinking, temperature 0, reply `{category, confident}` parsed strictly), a per-request timeout and an upload deadline, no retries. The prompt holds category descriptions, account notes and history examples; never account numbers or dates.
 - `src/money-wiz/`: the MoneyWiz CSV (`Account` from the identified statement, `Transfers` for transfers on the outgoing side, `[Review] ...` in `Description` for review rows, dates `YYYY-MM-DD`, `Currency: 'NZD'`, `Time: '9:00 AM'`, no `sep=,` row).
 - `src/eval/`: the evaluation CLI (`eval-all`): time and merchant splits of the labelled data, training through `transaction-modeller/train.py` in Docker, the full pipeline on the time split, threshold sweeps, metrics per account. Also `train-production`.
-- Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`, the class list). They are written by `train-production`, checked in and referenced relative to `__dirname`.
+- Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`, the class list). They are written by `train-production` and checked in; `docker-compose.yml` mounts the folder as `MODELS_DIR`, so a retrained model is used after `docker compose restart`.
 
 ### js-slack-bot
 
@@ -168,7 +190,7 @@ DEPLOYMENT_ENV   # "local" or "gcp"
 
 ### js-bank-statement-labeller
 
-CLI only (no server). For each account directory `data/raw/<bank>-<account>/`: parses every statement with core and merges overlapping files per day, reads the account's rows from the all-accounts MoneyWiz export `data/raw/moneywiz.csv`, matches by date + amount (then ±3 days), and writes `data/labelled/<bank>-<account>.csv` with `Account`, `Category`, `Transfers` and `Counterparty Account` (Kiwibank only). `suggest-categories` writes the first `config/categories.json`.
+Library plus CLIs (no server). `labelAccount(accountDir, ledger, statements)` is pure: it parses an account directory's statements with core, merges overlapping files per day, matches them with the account's rows of the all-accounts MoneyWiz export (`parseLedger`) by date + amount (then ±3 days), and returns the labelled CSV (`Account`, `Category`, `Transfers`, `Counterparty Account` for Kiwibank) and counts. `src/files/` reads and writes the data directory (`listAccountDirs`, `readAccountStatements`, `writeLabelled`). The CLI (`src/cli.ts`, `label-bank-statement`) labels each `data/raw/<bank>-<account>/` with `data/raw/moneywiz.csv` into `data/labelled/`; the server does the same in `refreshHistory`. `suggest-categories` writes the first `config/categories.json`.
 
 ### transaction-modeller
 
@@ -244,5 +266,5 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 
 ## Deployment and transition
 
-- GCP is frozen at its current version: do not trigger the `Deploy js-bank-statement-categorizer` workflow. Slack keeps using that version until the local web client (`PLAN.md` stage 6) works.
-- New versions run in local Docker only. Adding core to the categorizer image is part of stage 5; until then the categorizer image is not expected to build.
+- GCP is frozen at its current version: do not trigger the `Deploy js-bank-statement-categorizer` workflow (it runs only by hand). Slack keeps using that version until the local web client (`PLAN.md` stage 6) works.
+- New versions run in local Docker only (`docker compose`, `packages/server/Dockerfile`). The categorizer's old Dockerfile and the root base image belong to the frozen GCP and Slack versions and are removed with them; the categorizer's old Dockerfile does not build any more.

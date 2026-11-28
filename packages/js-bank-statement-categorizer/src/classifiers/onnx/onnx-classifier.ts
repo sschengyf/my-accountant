@@ -18,8 +18,15 @@ function getClassifier(modelPath: string): Promise<ort.InferenceSession> {
   return classifierSessions[modelPath];
 }
 
-// Load Sentence Transformer model as a promise
-const embedderPromise = pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+// The sentence embedder, loaded on first use (importing the categorizer stays cheap) and then
+// kept. A failed load is not kept, so the next upload tries again.
+const createEmbedder = () => pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+let embedderPromise: ReturnType<typeof createEmbedder> | undefined;
+const loadEmbedder = () =>
+  (embedderPromise ??= createEmbedder().catch((error) => {
+    embedderPromise = undefined;
+    throw error;
+  }));
 
 // Text the models are trained on (train.py builds the same string).
 const transactionContext = (row: Transaction) =>
@@ -31,7 +38,7 @@ export async function classifyWithOnnx(
   modelPath: string,
 ): Promise<Extract<ClassifierPrediction, { source: 'onnx' }>[]> {
   if (data.length === 0) return [];
-  const embedder = await embedderPromise;
+  const embedder = await loadEmbedder();
   const embeddings = await embedder(data.map(transactionContext), {
     pooling: 'mean',
     normalize: true,

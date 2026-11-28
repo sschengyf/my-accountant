@@ -14,6 +14,10 @@ yarn workspace js-bank-statement-labeller label-bank-statement [account-dir...]
 - Writes `DATA_DIR/labelled/<account-dir>.csv` atomically and prints a summary of counts per account (no payees or amounts).
 - `label-bank-statement` rebuilds `js-bank-statement-core` first.
 
+## As a library
+
+The server's history refresh uses the package entry (`src/index.ts`, built to `dist/` with `yarn workspace js-bank-statement-labeller build`): `parseLedger`, `labelAccount(accountDir, ledger, statements)` (pure: statement texts in, labelled rows, their CSV and counts out) and the data directory helpers `listAccountDirs`, `readAccountStatements` and `writeLabelled`.
+
 ## Account directories
 
 - The name is `<bank>-<account slug>`: the bank prefix (`asb`, `anz`, `kiwibank`) picks the parser, and the MoneyWiz account is the one whose slug is the directory name (`ASB Functor Limited` → `asb-functor-limited`).
