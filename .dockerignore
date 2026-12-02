@@ -6,3 +6,10 @@ yarn-error.log
 *.md
 packages/*/node_modules
 packages/*/dist
+# Real financial data, user config, secrets and files exchanged with the user never enter an image.
+data
+config
+agent-context
+.env
+.env.*
+packages/transaction-modeller/notebooks

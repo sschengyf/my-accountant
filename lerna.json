@@ -1,7 +1,11 @@
 {
   "$schema": "node_modules/lerna/schemas/lerna-schema.json",
   "version": "independent",
-  "packages": ["packages/js-*"],
+  "packages": [
+    "packages/js-*",
+    "packages/server",
+    "packages/web-client"
+  ],
   "npmClient": "yarn",
   "hoist": "true"
 }

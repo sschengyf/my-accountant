@@ -17,8 +17,6 @@
     "typescript": "^5.7.3"
   },
   "scripts": {
-    "build:image:base": "docker build -f Dockerfile -t base .",
-    "build:image:js-bank-statement-categorizer": "docker build -f packages/js-bank-statement-categorizer/Dockerfile -t js-bank-statement-categorizer .",
-    "build:image:js-slack-bot": "docker build -f packages/js-slack-bot/Dockerfile -t js-slack-bot ."
+    "refresh-history": "yarn workspace js-bank-statement-labeller label-bank-statement && yarn workspace js-bank-statement-categorizer build-history"
   }
 }

@@ -2,21 +2,29 @@
   "name": "js-bank-statement-labeller",
   "version": "1.0.0",
   "description": "A processor to label the bank statement based on my existing ledger",
-  "main": "index.js",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "author": "Ivan Cheng",
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
     "commander": "^13.1.0",
-    "xlsx": "^0.18.5"
+    "js-bank-statement-core": "1.0.0"
   },
   "scripts": {
-    "label-bank-statement": "ts-node ./src/index.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prelabel-bank-statement": "yarn workspace js-bank-statement-core build",
+    "label-bank-statement": "ts-node ./src/cli.ts",
+    "presuggest-categories": "yarn workspace js-bank-statement-core build",
+    "suggest-categories": "ts-node ./src/suggest-categories.ts",
     "test": "jest"
   },
   "jest": {
     "preset": "ts-jest",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "moduleNameMapper": {
+      "^js-bank-statement-core$": "<rootDir>/../js-bank-statement-core/src"
+    }
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

@@ -1,0 +1,14 @@
+{
+  "categories": [
+    { "name": "Company cost", "description": "Business expenses paid from the company account." },
+    { "name": "Food & Dining > Groceries" },
+    { "name": "Food & Dining > Dining/Eating Out" },
+    { "name": "Interest" },
+    { "name": "Refund" },
+    { "name": "Social/Gift/Donation" }
+  ],
+  "aliases": {
+    "Donation": "Social/Gift/Donation",
+    "Refund > Other": "Refund"
+  }
+}
