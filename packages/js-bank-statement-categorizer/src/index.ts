@@ -1,6 +1,6 @@
 // The categorizer as a library: statements to a MoneyWiz CSV, and the history built from
 // labelled rows. The HTTP service is packages/server; the CLIs are the cli.ts files.
-export { categorizeFiles, defaultDeps, encodeSummary } from './categorize';
+export { categorizeFiles, defaultDeps } from './categorize';
 export type {
   AcceptedFile,
   CategorizeDeps,

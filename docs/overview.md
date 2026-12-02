@@ -9,8 +9,7 @@ flowchart BT
   core["js-bank-statement-core<br/>Transaction, CSV, statement parsers,<br/>categories, merchant key, labelled format"]
   labeller["js-bank-statement-labeller<br/>library + CLI: statements + ledger to labelled CSV"]
   categorizer["js-bank-statement-categorizer<br/>library + CLIs: categorize, build-history,<br/>eval, train-production"]
-  server["server<br/>HTTP: /api/categorize, /api/history, /upload"]
-  slack["js-slack-bot<br/>Slack to the server"]
+  server["server<br/>HTTP: /api/categorize, /api/history"]
   modeller["transaction-modeller<br/>Python in Docker: train.py, notebooks"]
 
   labeller --> core
@@ -19,13 +18,12 @@ flowchart BT
   server --> categorizer
   server --> labeller
   web -.->|HTTP /api| server
-  slack -.->|HTTP| server
   categorizer -.->|runs train.py in Docker| modeller
 ```
 
 - `js-bank-statement-core` has no I/O and no dependencies on the other packages.
 - The labeller and the categorizer import core; they do not import each other. The server imports both through their package entries and is the only package that knows HTTP. Outside the server they share data through files: the labeller writes `data/labelled/`, the categorizer's `build-history` and evaluation read it.
-- The web client calls the server over HTTP only. The Slack bot calls the server's `/upload` until it is retired. `transaction-modeller` is not a workspace package; evaluation and `train-production` run its `train.py` in its Docker image.
+- The web client calls the server over HTTP only. `transaction-modeller` is not a workspace package; evaluation and `train-production` run its `train.py` in its Docker image.
 
 ## Data flow
 

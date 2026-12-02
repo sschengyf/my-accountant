@@ -118,7 +118,3 @@ The range check: every account with statements under `raw/` must be in the expor
 ```
 
 The error is accounts that could not be labelled (listed in `accounts`, the others with their summary or `skipped`), no account in `raw/` being in the ledger, or categories missing from `categories.json` (`Nothing changed: Categories not in categories.json: ...`). Fix the cause and upload the ledger again.
-
-## `POST /upload`
-
-For the Slack bot until it is retired; not for new clients. In Docker the web client's nginx proxies it too, so the bot uses `CATEGORIZER_API_URL=http://localhost:8080`. Multipart field `files` (or `file`), as for `/api/categorize`, without the header check. Returns the CSV as `text/csv` with the summary as JSON in the `X-Categorize-Summary` header (at most 4 KB, `"truncated": true` when cut). Saves nothing.

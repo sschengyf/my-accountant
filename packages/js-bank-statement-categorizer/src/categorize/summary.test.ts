@@ -1,5 +1,5 @@
 import type { TransferDecision } from '../transfers';
-import { buildSummary, encodeSummary, IMPORT_HINTS, MAX_SUMMARY_BYTES, Summary } from './summary';
+import { buildSummary, IMPORT_HINTS } from './summary';
 
 const tx = (Date: string, Amount: string) => ({ Date, Amount });
 const category = (source: 'onnx' | 'history' = 'onnx'): TransferDecision => ({
@@ -130,44 +130,6 @@ describe('buildSummary', () => {
       files: [{ error: 'Not a CSV file.' }],
       sources: {},
       warnings: [],
-    });
-  });
-});
-
-describe('encodeSummary', () => {
-  const summary = (overrides: Partial<Summary> = {}): Summary => ({
-    files: [{ account: 'Mock Everyday', rows: 1 }],
-    sources: { onnx: 1 },
-    transfers: { outgoing: 0, paired: 0, incomingReview: 0 },
-    leftOut: {},
-    warnings: [],
-    hints: IMPORT_HINTS,
-    ...overrides,
-  });
-
-  it('is JSON with characters outside ASCII escaped', () => {
-    const json = encodeSummary(summary({ files: [{ account: 'Café', rows: 1 }] }));
-    expect(json).toMatch(/^[ -~]+$/);
-    expect(JSON.parse(json).files[0].account).toBe('Café');
-  });
-
-  it('drops hints, then file details, to stay under the limit', () => {
-    const many = Array.from({ length: 200 }, (_, i) => ({ account: `Mock Account ${i}`, rows: 1 }));
-    const json = encodeSummary(summary({ files: many }));
-    expect(json.length).toBeLessThanOrEqual(MAX_SUMMARY_BYTES);
-    expect(JSON.parse(json)).toMatchObject({
-      files: { processed: 200, failed: 0 },
-      hints: [],
-      sources: { onnx: 1 },
-      truncated: true,
-    });
-  });
-
-  it('keeps only the file counts when even that is too long', () => {
-    const warnings = Array.from({ length: 300 }, (_, i) => `Mock warning ${i}`);
-    expect(JSON.parse(encodeSummary(summary({ warnings })))).toEqual({
-      files: { processed: 1, failed: 0 },
-      truncated: true,
     });
   });
 });

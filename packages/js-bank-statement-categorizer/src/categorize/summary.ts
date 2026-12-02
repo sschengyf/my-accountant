@@ -11,7 +11,6 @@ export type Summary = {
   leftOut: Record<string, number>; // incoming transfers not written, by the account they came from
   warnings: string[];
   hints: string[];
-  truncated?: true;
 };
 
 // What became of one uploaded file. `notUtf8`: its text had characters that could not be read.
@@ -101,26 +100,4 @@ export function buildSummary(
     ],
     hints: [...IMPORT_HINTS, ...(leftOut.length > 0 ? [LEFT_OUT_HINT] : [])],
   };
-}
-
-export const MAX_SUMMARY_BYTES = 4096;
-
-// JSON for the X-Categorize-Summary header: ASCII only, at most MAX_SUMMARY_BYTES. Too long, it
-// drops the hints, then the per-file details, then everything but the counts of files (the
-// response body of a failed upload and the CLI still have the whole summary).
-export function encodeSummary(summary: Summary): string {
-  const encode = (value: object) =>
-    JSON.stringify(value).replace(
-      /[^\x20-\x7e]/g,
-      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-    );
-  const failed = summary.files.filter((file) => 'error' in file).length;
-  const fileCounts = { processed: summary.files.length - failed, failed };
-  const attempts: object[] = [
-    summary,
-    { ...summary, hints: [], truncated: true },
-    { ...summary, hints: [], files: fileCounts, truncated: true },
-    { files: fileCounts, truncated: true },
-  ];
-  return attempts.map(encode).find((json) => json.length <= MAX_SUMMARY_BYTES)!;
 }

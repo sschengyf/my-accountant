@@ -7,5 +7,4 @@ export type {
   UploadClassifiers,
   UploadedFile,
 } from './categorize-files';
-export { encodeSummary } from './summary';
 export type { Summary } from './summary';

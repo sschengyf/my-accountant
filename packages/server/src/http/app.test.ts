@@ -13,7 +13,6 @@ const summary: Summary = {
 };
 
 const deps = (overrides: Partial<AppDeps> = {}): AppDeps => ({
-  categorize: async () => ({ ok: true, csv: 'csv for upload', summary, accepted: [] }),
   categorizeStatements: async () => ({ ok: true, csv: 'csv', summary: { ...summary, saved: 1 } }),
   refreshHistory: () => ({
     ok: true,
@@ -24,7 +23,6 @@ const deps = (overrides: Partial<AppDeps> = {}): AppDeps => ({
     status: ['history.json: loaded'],
     ollama: { model: 'mock-model', reachable: false },
   }),
-  encodeSummary: () => 'encoded',
   log: () => {},
   ...overrides,
 });
@@ -166,11 +164,21 @@ describe('createApp', () => {
     expect(await response.json()).toEqual({ error: 'Upload rejected: File too large.' });
   });
 
-  it('keeps /upload for the Slack bot: CSV body and the summary header', async () => {
+  it('no longer serves /upload, the retired Slack bot endpoint', async () => {
     await start(deps());
     const response = await fetch(`${base}/upload`, { method: 'POST', body: form('files', 'one') });
-    expect(response.headers.get('X-Categorize-Summary')).toBe('encoded');
-    expect(await response.text()).toBe('csv for upload');
+    expect(response.status).toBe(404);
+  });
+
+  it('takes statements from the files field only', async () => {
+    await start(deps());
+    const response = await fetch(`${base}/api/categorize`, {
+      method: 'POST',
+      headers: CLIENT,
+      body: form('file', 'one'),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Upload rejected: Unexpected file field.' });
   });
 
   it('logs an unexpected error by name and code only and answers 500', async () => {

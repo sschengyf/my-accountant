@@ -12,7 +12,7 @@ export const PRODUCTION_DIR = 'production';
 export const productionTrainFile = (bank: string) => path.join(PRODUCTION_DIR, bank, 'train.csv');
 export const productionModelDir = (bank: string) => path.join(PRODUCTION_DIR, bank, 'model');
 
-// The files train.py writes for a bank, which /upload reads from models/.
+// The files train.py writes for a bank, which categorizing reads from models/.
 export const modelFileNames = (bank: string) => [
   onnxModelName(bank),
   `${bank}_transaction_categories.json`,

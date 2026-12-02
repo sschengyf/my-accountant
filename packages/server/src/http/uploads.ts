@@ -9,10 +9,7 @@ export const MAX_LEDGER_BYTES = 20 * 1024 * 1024;
 const statements = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_STATEMENT_BYTES, files: MAX_STATEMENTS },
-}).fields([
-  { name: 'files', maxCount: MAX_STATEMENTS },
-  { name: 'file', maxCount: 1 }, // the single-file field older clients of /upload send
-]);
+}).array('files', MAX_STATEMENTS);
 
 const ledger = multer({
   storage: multer.memoryStorage(),
@@ -41,13 +38,11 @@ export const ledgerUpload = (log: (line: string) => void) => rejecting(ledger, l
 
 export type UploadedText = { name: string; text: string };
 
-export const uploadedStatements = (req: Request): UploadedText[] => {
-  const fields = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
-  return [...(fields.files ?? []), ...(fields.file ?? [])].map((file) => ({
+export const uploadedStatements = (req: Request): UploadedText[] =>
+  ((req.files ?? []) as Express.Multer.File[]).map((file) => ({
     name: file.originalname,
     text: file.buffer.toString('utf-8'),
   }));
-};
 
 export const uploadedLedger = (req: Request): string | undefined =>
   req.file?.buffer.toString('utf-8');

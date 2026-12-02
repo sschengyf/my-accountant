@@ -3,7 +3,6 @@ import {
   configDirFrom,
   dataDirFrom,
   defaultDeps,
-  encodeSummary,
   loadCategories,
 } from 'js-bank-statement-categorizer';
 import { createApp, shutDown, SHUTDOWN_TIMEOUT_MS } from './http';
@@ -20,11 +19,13 @@ const log = (line: string) => console.log(line);
 
 const categorizer = defaultDeps(env);
 const statements = fileStatementStore(dataDir);
-const categorize = (files: { name: string; text: string }[]) => categorizeFiles(files, categorizer);
 
 const app = createApp({
-  categorize,
-  categorizeStatements: (files) => categorizeStatements(files, { categorize, statements }),
+  categorizeStatements: (files) =>
+    categorizeStatements(files, {
+      categorize: (uploaded) => categorizeFiles(uploaded, categorizer),
+      statements,
+    }),
   refreshHistory: (ledger) =>
     refreshHistory(ledger, {
       ledger: fileLedgerStore(dataDir),
@@ -39,7 +40,6 @@ const app = createApp({
       ? { model: categorizer.ollamaModel, reachable: await categorizer.ollamaReachable() }
       : null,
   }),
-  encodeSummary,
   log,
 });
 

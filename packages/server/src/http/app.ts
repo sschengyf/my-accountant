@@ -1,20 +1,16 @@
 import express, { Request, RequestHandler, Response } from 'express';
-import type { CategorizeResult, Summary, UploadedFile } from 'js-bank-statement-categorizer';
+import type { Summary, UploadedFile } from 'js-bank-statement-categorizer';
 import type { CategorizeStatementsResult, RefreshHistoryResult } from '../use-cases';
 import { localHost, localOnly } from './local-only';
 import { ledgerUpload, statementUpload, uploadedLedger, uploadedStatements } from './uploads';
-
-export const SUMMARY_HEADER = 'X-Categorize-Summary';
 
 // `reachable`: whether Ollama answered just now; configured but down means ONNX only.
 export type Status = { status: string[]; ollama: { model: string; reachable: boolean } | null };
 
 export type AppDeps = {
-  categorize: (files: UploadedFile[]) => Promise<CategorizeResult>; // /upload: nothing is saved
   categorizeStatements: (files: UploadedFile[]) => Promise<CategorizeStatementsResult>;
   refreshHistory: (ledger: string) => RefreshHistoryResult;
   status: () => Promise<Status>;
-  encodeSummary: (summary: Summary) => string;
   log: (line: string) => void;
 };
 
@@ -55,32 +51,6 @@ export function createApp(deps: AppDeps) {
     '/api/status',
     failing(async (req, res) => {
       res.json(await deps.status());
-    }, log),
-  );
-
-  // POST /upload: statements (multipart field `files`) → one MoneyWiz CSV with the summary in the
-  // X-Categorize-Summary header. Kept for the Slack bot until it is retired; saves nothing.
-  app.post(
-    '/upload',
-    statementUpload(log),
-    failing(async (req, res) => {
-      const files = uploadedStatements(req);
-      if (files.length === 0) {
-        res.status(400).json({ error: 'No file uploaded.' });
-        return;
-      }
-      const result = await deps.categorize(files);
-      log(`upload: ${summaryLine(result.summary)}`);
-      res.setHeader(SUMMARY_HEADER, deps.encodeSummary(result.summary));
-      if (!result.ok) {
-        res
-          .status(400)
-          .json({ error: 'No statement could be processed.', summary: result.summary });
-        return;
-      }
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename="money-wiz.csv"');
-      res.send(result.csv);
     }, log),
   );
 

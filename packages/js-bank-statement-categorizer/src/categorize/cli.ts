@@ -38,9 +38,10 @@ function readInput(arg: string, position: number): Input {
 const outputName = (now: Date) =>
   `money-wiz-${now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}Z.csv`;
 
-// categorize <file or folder...>: the same steps as POST /upload, without the server. Relative
-// paths are from the repo root (yarn workspace runs scripts in the package folder). Writes the
-// CSV to agent-context/ and prints the summary. An unreadable argument is reported and skipped.
+// categorize <file or folder...>: the same steps as the server's POST /api/categorize, without
+// saving the statements. Relative paths are from the repo root (yarn workspace runs scripts in the
+// package folder). Writes the CSV to agent-context/ and prints the summary. An unreadable argument
+// is reported and skipped.
 async function main(args: string[]) {
   if (args.length === 0) {
     console.error('Usage: categorize <statement.csv or folder...>');

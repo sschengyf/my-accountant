@@ -32,7 +32,6 @@ Statements are imported as CSV only.
 - [`js-bank-statement-categorizer`](packages/js-bank-statement-categorizer/README.md) 🔮 — classification (history, ONNX, Ollama) into a Money Wiz CSV
 - [`server`](packages/server/README.md) 🖥️ — the local HTTP service: statements to a Money Wiz CSV, ledger export to a refreshed history ([API](docs/server-api.md))
 - [`web-client`](packages/web-client/README.md) 🌐 — the local web UI
-- [`js-slack-bot`](packages/js-slack-bot/README.md) 🤖 — Slack bot (to be retired)
 - [`transaction-modeller`](packages/transaction-modeller/README.md) 🧠 — Jupyter environment for training and exporting the ONNX model
 
 ## Setup
@@ -54,9 +53,6 @@ docker compose up -d
 # Server and web client with hot reload (ports 3001 and 5173)
 yarn workspace server dev
 yarn workspace web-client dev
-
-# Slack bot (port 3002)
-yarn workspace js-slack-bot dev
 ```
 
 See each package's README for further usage and configuration details.

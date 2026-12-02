@@ -12,7 +12,6 @@ flowchart LR
   SRV["server"] --> C
   SRV --> L
   W["web-client"] -.->|HTTP /api| SRV
-  S["js-slack-bot"] -.->|HTTP /upload| SRV
 ```
 
 - `js-bank-statement-core`: pure functions that the labeller and the categorizer must share exactly. No I/O: callers read files and pass strings in.
@@ -24,7 +23,6 @@ flowchart LR
   - `src/statements/`: merging overlapping statement files per day (`mergeByDay`).
   - `src/labelled/`: the labelled CSV format (`LABELLED_COLUMNS`, `formatLabelled`, `parseLabelled`, `labelledTransaction`, `labelledMerchantKey`), written by the labeller and read by evaluation (and by `train.py`, which reads the `Category`, `Payee`, `Memo` and `Tran Type` columns).
 - Anything that turns a bank statement into transactions, or normalises a category or payee, lives in core and nowhere else. Do not add a second implementation in a consuming package.
-- The Slack bot talks to the server over HTTP (`/upload`, through the web client's nginx at http://localhost:8080) and does not depend on core.
 
 ### Package responsibilities and dependencies
 
@@ -63,13 +61,6 @@ OLLAMA_URL=http://localhost:11434 OLLAMA_MODEL=qwen3.6:35b yarn workspace server
 yarn workspace web-client dev                                                        # 127.0.0.1:5173
 ```
 
-### Develop (hot reload with nodemon + ts-node)
-```sh
-
-# Slack bot (port 3002)
-yarn workspace js-slack-bot dev
-```
-
 ### Categorize without the server
 ```sh
 # Statements (files or folders of .csv) → agent-context/money-wiz-<UTC time>Z.csv, summary printed.
@@ -95,7 +86,7 @@ yarn workspace web-client build
 ```sh
 yarn workspace <package> test
 (cd packages/<package> && npx tsc --noEmit -p .)   # the categorizer builds with tsconfig.build.json
-yarn workspace web-client check                     # svelte-check, in place of tsc
+yarn workspace web-client run check                 # svelte-check, in place of tsc (`run`: yarn 1 has its own `check`)
 npx prettier --check "packages/{js-bank-statement-*,server}/{src,test}/**/*.ts" "packages/web-client/src/**/*.ts"
 ```
 
@@ -126,11 +117,8 @@ yarn workspace js-bank-statement-categorizer eval-all
 
 ### Build Docker images
 ```sh
-# The server: docker compose build (packages/server/Dockerfile)
-
-# Slack bot (until it is retired): base image first
-yarn build:image:base
-yarn build:image:js-slack-bot
+# The server and the web client (packages/server/Dockerfile, packages/web-client/Dockerfile)
+docker compose build
 ```
 
 ### Transaction modeller (Jupyter, Docker only)
@@ -151,14 +139,13 @@ This is a Lerna monorepo with Yarn workspaces. Lerna manages the `packages/js-*`
 Bank statement CSV (ASB / ANZ / Kiwibank)
   → [optional] js-bank-statement-labeller  — copies categories from existing ledger by date+amount match
   → js-bank-statement-categorizer          — ML inference → Money Wiz CSV
-  → server                                 — HTTP: /api/categorize, /api/history, /upload
+  → server                                 — HTTP: /api/categorize, /api/history
   → web-client                             — the UI at http://localhost:8080
-  → js-slack-bot                           — Slack UI: receives upload, calls /upload, posts CSV back
 ```
 
 ### web-client
 
-The UI (`packages/web-client`): Svelte 5 with runes, Vite, Pico.css, no SvelteKit. Two pages, chosen by the URL hash: Categorize (statements → summary → download the CSV) and Update history (MoneyWiz export → per-account counts and the history change). Logic is plain TypeScript in `src/lib/` (`api.ts`, `format.ts`), tested with Vitest; components (`src/components/*.svelte`, kebab-case like every file) only display. Both pages stay mounted, so switching pages keeps a running request's result; the status lives in `app.svelte` and reloads after a history update. Files are shown by position, never by name. In Docker nginx serves the build on port 8080 and proxies `/api` (and the Slack bot's `/upload`) to the server (`nginx.conf`: `Host` passed through, 110 MB bodies, 5-minute timeout, Docker DNS re-resolved every 10 s, a strict Content-Security-Policy).
+The UI (`packages/web-client`): Svelte 5 with runes, Vite, Pico.css, no SvelteKit. Two pages, chosen by the URL hash: Categorize (statements → summary → download the CSV) and Update history (MoneyWiz export → per-account counts and the history change). Logic is plain TypeScript in `src/lib/` (`api.ts`, `format.ts`), tested with Vitest; components (`src/components/*.svelte`, kebab-case like every file) only display. Both pages stay mounted, so switching pages keeps a running request's result; the status lives in `app.svelte` and reloads after a history update. Files are shown by position, never by name. In Docker nginx serves the build on port 8080 and proxies `/api` to the server (`nginx.conf`: `Host` passed through, 110 MB bodies, 5-minute timeout, Docker DNS re-resolved every 10 s, a strict Content-Security-Policy).
 
 ### server
 
@@ -166,7 +153,7 @@ Express service on port 3001 (`packages/server`), the composition root: `src/ind
 
 - `src/use-cases/`: `categorizeStatements` (categorizer's `categorizeFiles`, then each identified and parsed statement saved to `data/raw/<account slug>/upload-<content hash>.csv`) and `refreshHistory` (validate the ledger, label every account and build the history in memory, then back up and replace `raw/moneywiz.csv` and write the labelled files and `history.json`; a failed refresh changes nothing, and accounts not in the ledger yet are skipped). Both take their stores and functions as arguments.
 - `src/storage/`: the `StatementStore`, `LedgerStore` and `HistoryStore` interfaces and their file implementations in `DATA_DIR` (ledger backups in `data/backups/ledger/`). Use-case tests use the in-memory stores in `test/memory-stores.ts`.
-- `src/http/`: `createApp(deps)` with `/health`, `GET /api/status`, `POST /api/categorize`, `POST /api/history` and the Slack bot's `POST /upload` (saves nothing); `localHost` checks `Host` on every `/api` route and `localOnly` guards the writing endpoints (header `X-Accountant-Client: 1`, local `Origin`); `shutDown` finishes requests in progress on SIGTERM (up to 190 s).
+- `src/http/`: `createApp(deps)` with `/health`, `GET /api/status`, `POST /api/categorize` and `POST /api/history`; `localHost` checks `Host` on every `/api` route and `localOnly` guards the writing endpoints (header `X-Accountant-Client: 1`, local `Origin`); `shutDown` finishes requests in progress on SIGTERM (up to 190 s).
 - Docker: `packages/server/Dockerfile` (multi-stage, the sentence embedder downloaded at build time) and `docker-compose.yml` at the root.
 
 ### js-bank-statement-categorizer
@@ -181,22 +168,6 @@ Library plus CLIs; the server uses its package entry (`src/index.ts`). Key desig
 - `src/money-wiz/`: the MoneyWiz CSV (`Account` from the identified statement, `Transfers` for transfers on the outgoing side, `[Review] ...` in `Description` for review rows, dates `YYYY-MM-DD`, `Currency: 'NZD'`, `Time: '9:00 AM'`, no `sep=,` row).
 - `src/eval/`: the evaluation CLI (`eval-all`): time and merchant splits of the labelled data, training through `transaction-modeller/train.py` in Docker, the full pipeline on the time split, threshold sweeps, metrics per account. Also `train-production`.
 - Trained models live in `packages/js-bank-statement-categorizer/models/` (`{bank}_transaction_classifier.onnx` + `{bank}_transaction_categories.json`, the class list). They are written by `train-production` and checked in; `docker-compose.yml` mounts the folder as `MODELS_DIR`, so a retrained model is used after `docker compose restart`.
-
-### js-slack-bot
-
-Slack Bolt app on port 3002. Requires ngrok for local Slack webhook delivery.
-
-- `file_shared` event: downloads file from Slack, saves to `files/`, POSTs to categorizer, uploads resulting CSV back to the same channel, then deletes the temp file.
-- Skips files uploaded by the bot itself (prevents loops).
-- GCP auth: when `DEPLOYMENT_ENV=gcp`, fetches a Google Cloud identity token for IAM-authenticated calls to Cloud Run (`google-auth-library`).
-
-Required env vars (copy from `.env.example`):
-```
-SLACK_BOT_TOKEN
-SLACK_SIGNING_SECRET
-CATEGORIZER_API_URL
-DEPLOYMENT_ENV   # "local" or "gcp"
-```
 
 ### js-bank-statement-labeller
 
@@ -275,7 +246,6 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 - A package with shared fixtures in `test/` typechecks with `tsconfig.json` (`src` and `test`, no emit) and builds with `tsconfig.build.json` (`src` without tests). The categorizer does this.
 - Evaluation (`eval-all` in the categorizer) is the yardstick for accuracy changes: rerun it and compare `data/eval/report.json` with the baseline in `PLAN.md`.
 
-## Deployment and transition
+## Deployment
 
-- GCP is frozen at its current version: do not trigger the `Deploy js-bank-statement-categorizer` workflow (it runs only by hand). Slack keeps using that version until the local web client (`PLAN.md` stage 6) works.
-- New versions run in local Docker only (`docker compose`, `packages/server/Dockerfile`). The categorizer's old Dockerfile and the root base image belong to the frozen GCP and Slack versions and are removed with them; the categorizer's old Dockerfile does not build any more.
+- Everything runs in local Docker (`docker compose`, `packages/server/Dockerfile`, `packages/web-client/Dockerfile`), on this machine only. The Slack bot and the GCP deployment were retired in `PLAN.md` stage 7.

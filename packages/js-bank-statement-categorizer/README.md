@@ -73,18 +73,5 @@ Time split columns: overall accuracy (review counts as wrong; a transfer is corr
 yarn workspace js-bank-statement-categorizer train-production
 ```
 
-Trains each bank's model on all its labelled spending rows (categories normalised, transfers left out) in the `transaction-modeller` image under `DATA_DIR/eval/production/<bank>/model/`, then copies `<bank>_transaction_classifier.onnx` and `<bank>_transaction_categories.json` (the class list) into `models/` once both exist. A bank that fails keeps its old model. Restart the categorizer afterwards: models are cached per path.
+Trains each bank's model on all its labelled spending rows (categories normalised, transfers left out) in the `transaction-modeller` image under `DATA_DIR/eval/production/<bank>/model/`, then copies `<bank>_transaction_classifier.onnx` and `<bank>_transaction_categories.json` (the class list) into `models/` once both exist. A bank that fails keeps its old model. Restart the server afterwards (`docker compose restart server`): models are cached per path.
 
-## Commands
-
-1, Build base image at root
-
-```sh
-docker build -f Dockerfile -t base .
-```
-
-2, Build categorizer image
-
-```sh
-docker build -t js-bank-statement-categorizer .
-```

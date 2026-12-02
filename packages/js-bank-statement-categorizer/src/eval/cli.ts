@@ -57,7 +57,7 @@ async function evaluate() {
   return failed.filter((result) => !result.ok).length;
 }
 
-// train-production: retrains the models /upload uses from every labelled row.
+// train-production: retrains the models categorizing uses from every labelled row.
 function production() {
   const config = readCategories(configDir);
   if (!config.ok) fail(config.error);
