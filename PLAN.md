@@ -142,7 +142,7 @@ flowchart TD
 5. **类别规范化**（唯一一份，在 core 中），分两级：
    - **格式规范化**：`►` 转换为 ` > `、合并多余空格。labeller 输出只做这一级，因此 labeller 不需要读取任何配置。
    - **完整规范化**：格式规范化 + 应用 `categories.json` 别名。用于历史生成、**查表结果**、**所有分类器的输出**、评估时的标准答案，之后再与 `categories.json` 校验。这样改了类别名或别名之后，旧的历史和旧的 ONNX 模型也能对上。
-6. **历史查表**：`history.json` **按账户分开**，记录 账户 → 商户键 → 各类别（或转账账户）计数。训练和历史的账户来自 labeller 输出的 `Account` 列；线上来自 `/upload` 的 `account` 参数。`accounts.json` 正常但 `account` 缺失或不在其中时，跳过历史层和规则层并在处理汇总中警告；`accounts.json` 本身缺失或校验失败时，只跳过规则层，历史层仍按账户名查（同样警告）。多数占比 ≥ 阈值（初定 0.8，由评估调整）才采用。见过但占比不够的商户（例如同一家餐厅在公司账户里有时记 `Company cost`、有时记 `Dining/Eating Out`）作为待确认，附上占比最高的类别作为建议，不交给分类器：分类器学的是同一批数据，也分不清公私（2026-11-19 决定）。由 `build-history` 脚本从 labeller 输出生成：原子写入；遇到 `categories.json` 中不存在的类别时列出来。
+6. **历史查表**：`history.json` **按账户分开**，记录 账户 → 商户键 → 各类别（或转账账户）计数。训练和历史的账户来自 labeller 输出的 `Account` 列；线上来自识别出的账户（设计决定 15；最初是 `/upload` 的 `account` 参数）。`accounts.json` 正常但 `account` 缺失或不在其中时，跳过历史层和规则层并在处理汇总中警告；`accounts.json` 本身缺失或校验失败时，只跳过规则层，历史层仍按账户名查（同样警告）。多数占比 ≥ 阈值（初定 0.8，由评估调整）才采用。见过但占比不够的商户（例如同一家餐厅在公司账户里有时记 `Company cost`、有时记 `Dining/Eating Out`）作为待确认，附上占比最高的类别作为建议，不交给分类器：分类器学的是同一批数据，也分不清公私（2026-11-19 决定）。由 `build-history` 脚本从 labeller 输出生成：原子写入；遇到 `categories.json` 中不存在的类别时列出来。
 7. **分类器接口**：`Classifier` 接口，实现 `OllamaClassifier` 和 `OnnxClassifier`；调用方只依赖接口。第 3 层由一个分类器（ONNX）和一个可选的第二意见（Ollama）组成。`OLLAMA_URL`、`OLLAMA_MODEL` 来自环境变量，未配置时只用 ONNX。
 8. **Ollama 调用**：
    - `/api/chat`，输出 `{ category, confident }`，`temperature: 0`，关闭思考模式。原定用 JSON schema 约束输出，但本机模型不支持结构化输出，改为提示里要求 JSON、严格解析（2026-11-23，见阶段 4 实现细节）。
@@ -159,14 +159,14 @@ flowchart TD
     - 两套报告都**按账户**分别输出。
     - 评估脚本用 TypeScript 写在 categorizer 里，直接跑线上同一套分层代码；ONNX 用 Python 在对应训练集上重新训练。一条命令（`eval-all`）完成切分 → 训练 → 评估。
 13. **刷新历史**（不必按月）：随时把银行流水（保留原文件名）放进 `data/raw/<账户目录>/`，用最新的 MoneyWiz 导出（所有账户）覆盖 `data/raw/moneywiz.csv` → labeller → `build-history`，后两步合并成一条命令 `refresh-history`。最好在 MoneyWiz 里处理完待确认之后再刷新；`Category` 为空的行不进入历史。写进 README。不刷新的话新商户永远不会进入历史。
-14. **处理汇总**：`/upload` 在返回 CSV 的同时返回汇总：每个文件识别到的账户、各来源笔数（`account-rule` / `history` / `llm` / `onnx` / `review`）、转出转账数、同批配对数、未输出的转入（按对方账户分组，设计决定 16）、作为待确认输出的转入数、导入提示（“日期格式请选 YYYY-MM-DD”“与已导入的日期重叠时 MoneyWiz 会提示重复，默认 Clear & Reconcile 即可”）和警告（如“Ollama 不可用，已降级到 ONNX”“`history.json` 缺失”“文件无法识别账户”“所有日期都 ≤ 12 号，默认日期格式是错的”）。放在响应头 `X-Categorize-Summary`（JSON）中（网页客户端用的 `/api/categorize` 放在 JSON 响应里，见阶段 5），入口直接展示给你，避免服务静默降级而你察觉不到。响应头只能放 ASCII、大小有限：汇总只含计数、账户名和固定的提示文字，不含商户名、金额（与日志脱敏一致）；超过 4KB 时截断，并带 `"truncated": true`。
-15. **多账户批处理**：`/upload` 一次接收多个流水文件，生成一个 CSV（`Account` 列为 MoneyWiz 账户名）。每个文件对应的账户：
+14. **处理汇总**：上传接口（`/api/categorize`）在返回 CSV 的同时返回汇总：每个文件识别到的账户、各来源笔数（`account-rule` / `history` / `llm` / `onnx` / `review`）、转出转账数、同批配对数、未输出的转入（按对方账户分组，设计决定 16）、作为待确认输出的转入数、导入提示（“日期格式请选 YYYY-MM-DD”“与已导入的日期重叠时 MoneyWiz 会提示重复，默认 Clear & Reconcile 即可”）和警告（如“Ollama 不可用，已降级到 ONNX”“`history.json` 缺失”“文件无法识别账户”“所有日期都 ≤ 12 号，默认日期格式是错的”）。放在 JSON 响应里（见阶段 5），网页客户端直接展示给你，避免服务静默降级而你察觉不到。汇总只含计数、账户名和固定的提示文字，不含商户名、金额（与日志脱敏一致）。原来给 Slack bot 用的 `/upload` 把汇总放在响应头 `X-Categorize-Summary`，阶段 7 随 Slack bot 删除。
+15. **多账户批处理**：上传接口一次接收多个流水文件，生成一个 CSV（`Account` 列为 MoneyWiz 账户名）。每个文件对应的账户：
     - ASB：文件头 `Bank ..; Branch ..; Account ..`；
     - Kiwibank：内容中的 `Account number` 列（所有行必须一致，否则报错）；
     - ANZ：内容里没有账号，用上传时的原始文件名开头的账号（银行导出的文件名，不要改名）；
     - 都按 `accountNumber` 匹配（比较前去掉空格和 `-`，并统一后缀位数）。
     - **后缀统一**：新西兰账号是银行 2 位 + 分行 4 位 + 账号 7 位 + 后缀 2 或 3 位，同一个账户的后缀有的写 `01`、有的写 `001`。core 的一个函数（`normalizeAccountNumber`）：按空格或 `-` 分成 4 段时，账号段 8 位且以 0 开头、后缀 3 位且以 0 开头的各去掉开头的 0；不分段时只保留数字，16 位且后缀以 0 开头时去掉这个 0；其他原样只保留数字。只用在**整段就是一个账号**的比较上：文件识别、对方账号（`counterpartyAccount`）与只由数字、空格和 `-` 组成的 identifier 的比较。`Payee` / `Memo` 的文本子串匹配不统一：自由文本里分不清账号在哪里结束，删掉一个 0 可能对上不相干的账户，而账户规则一命中就是转账；后缀写法不同时，由你给账户多加一个 identifier。商户键里的对方账号数字（`accountDigits`）不变，`history.json` 的键保持稳定。依据（2026-11-23）：11 个流水文件的账号都与 `accountNumber` 完全一致；文本中约 950 个账号只有 1 个后缀写法不同（已加 identifier）。
-    - 解析器只接收字符串，所以 ANZ 的文件名由 `/upload` 层取出后传给识别函数，不进解析器；
+    - 解析器只接收字符串，所以 ANZ 的文件名由上传层取出后传给识别函数，不进解析器；
     - 识别不了的文件不处理，在汇总中报错；其余文件照常处理。
 16. **转账输出**（在分层分类之后）：**上传账户之间的转账只输出转出那一边，转入那一边永远不输出**，不论另一边是否在同一批上传。MoneyWiz 会从转出那一边自动生成转入，所以分几批、按什么顺序上传都不会重复，也不需要等另一边。原因：测试证明两边日期不同时 MoneyWiz 会重复记账。代价：转入方的日期取转出日期，可能比实际到账早一两天。
     - **同批配对**（先做）：同一批中两个上传账户的一笔转出和一笔转入，金额相同、正负相反、日期相差 ≤ 3 天，且**任一边**已识别为转账（对方账号、账户规则或历史，且指向另一边所在账户或包含它）→ 两边都按转账处理：转出的对方账户就是转入所在的账户，转入不输出。一对一配对，先配日期差 0 天的，再配 1 天、2 天、3 天的（这样前面的转出不会抢走后面的转出唯一的配对）；同一日期差下转出按日期从早到晚处理；最近的候选仍有多个时，都在同一个账户里就照样一对一配对（配哪一笔结果都一样：转出指向这个账户，转入不输出），分属不同账户才不配对，各自按下面的规则处理；同一账户里取日期最早的一笔。已确定的转账（不是待确认）只和它指向的账户配对，不会被改成别的账户。依据（2026-11-23，用账本模拟 566 笔上传账户之间的转出）：545 笔最近的候选就是账本里的那一笔，11 笔是同一账户里同日同金额的两笔，10 笔另一边不在数据范围内；两边日期差 0 天 539 笔、1 天 13 笔、2 天 3 笔、3 天 1 笔。
@@ -195,7 +195,9 @@ flowchart LR
   CORE["js-bank-statement-core"]
   L["js-bank-statement-labeller"] --> CORE
   C["js-bank-statement-categorizer"] --> CORE
-  S["js-slack-bot"] -.->|HTTP| C
+  SRV["server"] --> C
+  SRV --> L
+  W["web-client"] -.->|HTTP| SRV
 ```
 
 - **`js-bank-statement-core`（新建）**：只放 labeller 与 categorizer 都要用、且必须完全一致的纯函数，不做 I/O。
@@ -204,7 +206,7 @@ flowchart LR
   - `src/categories/`：类别格式规范化、完整规范化（含别名）与校验
   - `src/payee/`：商户键规范化
   - 读文件由调用方负责，core 只接收字符串。
-- labeller、Slack bot、modeller 的职责不变；Slack bot 不依赖 core。
+- labeller、modeller 的职责不变。server 和 web-client 在阶段 5、6 加入；Slack bot 在阶段 7 下线。
 - 构建顺序由 `lerna run build` 按依赖处理；categorizer 的 Docker 镜像在阶段 5 加入 core 的构建。
 
 ### 代码约定
@@ -216,7 +218,7 @@ flowchart LR
   - `src/pipeline/`：分层编排、`source` 字段
   - `src/money-wiz/`：CSV 生成（现 `money-wiz-file-generator.ts` 移入）
   - `src/eval/`：评估脚本
-  - 依赖方向：`pipeline` → `bank-rules` / `account-rules` / `classifiers` / `history` / `config`；`account-rules`、`statements` 可以依赖 `config`（账户类型和 identifier 的比较方式）；`transfers` 只依赖 `pipeline` 的类型；`batch` → `pipeline` / `transfers` / `classifiers`；`eval` 可以依赖以上所有模块；其余互不引用（`history/cli.ts` 是命令行入口，可以读 `config`）；都可以依赖 core 和 `files`；`categorize` → `batch` / `statements` / `money-wiz` / `classifiers` / `pipeline`（`defaultDeps`：读取配置、每家银行的 ONNX 模型，`/upload` 和命令行共用）；`money-wiz` 只依赖 `pipeline`、`transfers` 的类型；`index.ts`（HTTP）只依赖 `categorize`、`classifiers`、`pipeline`（读取配置）和 `files`（`DATA_DIR` / `CONFIG_DIR` 的默认路径）。
+  - 依赖方向：`pipeline` → `bank-rules` / `account-rules` / `classifiers` / `history` / `config`；`account-rules`、`statements` 可以依赖 `config`（账户类型和 identifier 的比较方式）；`transfers` 只依赖 `pipeline` 的类型；`batch` → `pipeline` / `transfers` / `classifiers`；`eval` 可以依赖以上所有模块；其余互不引用（`history/cli.ts` 是命令行入口，可以读 `config`）；都可以依赖 core 和 `files`；`categorize` → `batch` / `statements` / `money-wiz` / `classifiers` / `pipeline`（`defaultDeps`：读取配置、每家银行的 ONNX 模型，server 和命令行共用）；`money-wiz` 只依赖 `pipeline`、`transfers` 的类型；`index.ts`（HTTP）只依赖 `categorize`、`classifiers`、`pipeline`（读取配置）和 `files`（`DATA_DIR` / `CONFIG_DIR` 的默认路径）。
 - **纯函数为主**：规范化、规则匹配、查表、CSV 生成都是纯函数；读文件、HTTP、ONNX 推理放在边缘。函数只接收用到的参数（例如 `Pick<Config, 'accounts'>`）。
 - **预期内的错误是返回值**：配置校验失败、Ollama 超时、输出非法等返回 `{ ok: false, error }`，不抛异常；只有编程错误才抛。
 - **不修改输入**：用 `map` / `filter`，排序前先复制。
@@ -233,8 +235,8 @@ flowchart LR
 
 ### 部署与过渡
 
-- **GCP 冻结在当前版本**：本计划期间不再触发 `Deploy js-bank-statement-categorizer` workflow，Slack 继续使用现有版本，直到网页客户端（阶段 6）能用后下线 Slack 和 GCP。
-- 新版本只在本地 Docker 运行。
+- 只在本地 Docker 运行（`docker compose`），只有本机能访问。
+- 原来的 GCP 部署和 Slack bot 在网页客户端（阶段 6）验收后下线（阶段 7）；此前 GCP 冻结在旧版本，不触发部署 workflow。
 
 ### 将来的扩展
 
@@ -677,7 +679,31 @@ flowchart LR
 - `docker compose up -d` 后在浏览器打开客户端，你本人用一个月的真实流水生成 CSV 并导入 MoneyWiz，余额正确；在 MoneyWiz 里处理完后导出账本，用网页更新历史成功。
 - Ollama 关掉时页头和汇总都有提示，CSV 照常生成。
 - 从局域网其他设备访问不了。
-- 之后下线 Slack bot 和 GCP 部署（2026-11-28 决定），单独提交。
+- 之后下线 Slack bot 和 GCP 部署（2026-11-28 决定），单独提交（阶段 7）。
+
+### 阶段 7：下线 Slack bot 和 GCP 部署
+
+状态：进行中（2026-12-03）。
+
+网页客户端已经验收（阶段 6），Slack bot 和 GCP 上的旧版本不再需要。只删除，不加新功能。
+
+1. 删除 `packages/js-slack-bot`（Slack Bolt 应用、它的 Dockerfile 和 `.env.example`）。
+2. 删除 GCP 部署：`.github/workflows/deploy-categorizer.yml`、`deploy-slack-bot.yml`；categorizer 的旧 `Dockerfile`（`FROM base`，早已不能构建）；根目录的 `Dockerfile`（base 镜像）；根 `package.json` 的 `build:image:*` 脚本。
+3. server 删除 `POST /upload`，以及只为它存在的代码：`X-Categorize-Summary` 头（server 的 `SUMMARY_HEADER`、`AppDeps.encodeSummary`，categorizer 的 `encodeSummary` 和 `MAX_SUMMARY_BYTES`）、上传字段 `file`（只留 `files`）。`AppDeps.categorize` 只被 `/upload` 用，一并删除；`categorizeStatements` 照旧在组合根里拿到 `categorizeFiles`。
+4. 网页客户端的 nginx 删除 `location = /upload`。
+5. 文档同步：`AGENTS.md`（包图、命令、架构、部署与过渡）、`README.md`、`docs/overview.md`、`docs/server-api.md`、`docs/categorizer-pipeline.md`、server、web-client 和 categorizer 的 README、categorizer 代码注释里的 `/upload`。PLAN 前面各阶段的历史记录不改。
+6. `yarn install` 更新 `yarn.lock`（去掉 `@slack/bolt`、`google-auth-library` 等只有 Slack bot 用的依赖）。
+7. 仓库外的清理由你来做（我没有这些权限，也不触发任何 workflow）：
+   - GCP 控制台：删除 Cloud Run 服务（categorizer 和 slack-bot）、Artifact Registry 里的 `my-accountant-image-repo`、给 GitHub Actions 用的服务账号或 Workload Identity；不再用的话关掉整个项目以免计费。
+   - GitHub 仓库设置：删除 Actions 的 secrets 和 variables（`SLACK_*`、`CATEGORIZER_API_URL`、`GCP_*` 等）。
+   - Slack：在 api.slack.com 删除或停用这个 app。
+   - 本机 `.env` 里只给 Slack bot 用的变量可以删掉（我不读 `.env`）。
+
+**验收标准**
+
+- 仓库里不再有 Slack、GCP、Cloud Run 和 `/upload` 的代码、配置和使用说明；只留说明它们已下线的记录（PLAN、AGENTS.md 的一句和 server 的 404 测试）。
+- 所有包的测试、类型检查、prettier 和 `yarn lerna run build` 通过；`docker compose up -d --build` 后网页客户端照常生成 CSV、更新历史；server 的 `POST /upload` 返回 404，nginx 不再转发它（返回 405）。
+- 你完成仓库外的清理。
 
 ## Backlog
 
@@ -692,7 +718,7 @@ flowchart LR
   - 各 `package.json` 的依赖（约 48 处 `^`/`~`），改成 `yarn.lock` 里实际安装的版本，安装时冻结 lockfile（`yarn install --frozen-lockfile`）；
   - 包管理器版本写进根 `package.json` 的 `packageManager`，Node 版本也固定；
   - Docker 基础镜像写到补丁版本（`node:24-slim`、`nginx-unprivileged:1.28-alpine` 等），`transaction-modeller` 不再用 `latest`，其中 `pip install` 的包也锁版本；
-  - 改完重建镜像并确认容器能启动，全部测试通过。Slack bot 和 GCP 下线后删掉的文件（旧 Dockerfile、部署工作流）不用改。
+  - 改完重建镜像并确认容器能启动，全部测试通过。
 
 ## 待你决定 / 确认
 
