@@ -1,18 +1,29 @@
-# The local service. Start with `docker compose up -d`, stop with `docker compose down`.
-# Set Docker Desktop to start at login, or the service is not running after the Mac restarts.
+# The local service: open http://localhost:8080. Start with `docker compose up -d`, stop with
+# `docker compose down`. Set Docker Desktop to start at login, or it is not running after the Mac
+# restarts.
 services:
+  web-client:
+    build:
+      context: .
+      dockerfile: packages/web-client/Dockerfile
+    image: my-accountant-web-client
+    # 127.0.0.1 only, so other devices cannot reach it.
+    ports:
+      - '127.0.0.1:8080:8080'
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  # Not published on the host: only the web client reaches it, through the compose network.
   server:
     build:
       context: .
       dockerfile: packages/server/Dockerfile
     image: my-accountant-server
-    # Stage 5 only, for testing with curl: 127.0.0.1 so other devices cannot reach it. Stage 6
-    # removes this and the web client proxies /api instead.
-    ports:
-      - '127.0.0.1:3001:3001'
+    # Defaults when unset; set OLLAMA_URL= (empty) in .env or the shell to run with ONNX only.
     environment:
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.6:35b}
+      OLLAMA_URL: ${OLLAMA_URL-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL-qwen3.6:35b}
     volumes:
       - ./config:/config:ro
       - ./data:/data

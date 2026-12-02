@@ -11,6 +11,7 @@ flowchart LR
   C["js-bank-statement-categorizer"] --> CORE
   SRV["server"] --> C
   SRV --> L
+  W["web-client"] -.->|HTTP /api| SRV
   S["js-slack-bot"] -.->|HTTP /upload| SRV
 ```
 
@@ -23,7 +24,7 @@ flowchart LR
   - `src/statements/`: merging overlapping statement files per day (`mergeByDay`).
   - `src/labelled/`: the labelled CSV format (`LABELLED_COLUMNS`, `formatLabelled`, `parseLabelled`, `labelledTransaction`, `labelledMerchantKey`), written by the labeller and read by evaluation (and by `train.py`, which reads the `Category`, `Payee`, `Memo` and `Tran Type` columns).
 - Anything that turns a bank statement into transactions, or normalises a category or payee, lives in core and nowhere else. Do not add a second implementation in a consuming package.
-- The Slack bot talks to the server over HTTP (`/upload`) and does not depend on core.
+- The Slack bot talks to the server over HTTP (`/upload`, through the web client's nginx at http://localhost:8080) and does not depend on core.
 
 ### Package responsibilities and dependencies
 
@@ -34,7 +35,7 @@ General principles (SOLID, pure functions, errors as values) come from the user'
   - labeller: labelling statements against the ledger. Library plus CLI.
   - categorizer: classification and MoneyWiz CSV, history building, evaluation and training. Library plus CLIs.
   - server (`packages/server`): the only HTTP service and the composition root: routes, use cases, storage implementations, config and environment.
-  - web-client (`packages/web-client`, stage 6): the UI. It talks to the server only through the API in `docs/server-api.md`.
+  - web-client (`packages/web-client`): the UI (Svelte 5, Vite, Pico.css). It talks to the server only through the API in `docs/server-api.md` and keeps its own copy of the response types.
 - Dependencies point one way: web-client → server → categorizer and labeller → core. The categorizer and the labeller do not depend on each other, and libraries never depend on Express or HTTP.
 - External boundaries are interfaces, so a new implementation is added without changing callers: classifiers (`Classifier`) and storage (`StatementStore`, `LedgerStore`, `HistoryStore` in the server).
 - Logic that libraries share with the server (classifying statements, labelling, building history) is exposed as functions that take data and return results; reading and writing files stays with the caller (a CLI or the server).
@@ -49,16 +50,17 @@ General principles (SOLID, pure functions, errors as values) come from the user'
 yarn install
 ```
 
-### Run the server
+### Run the app
 ```sh
-# In Docker (config/ read-only, data/ and models mounted; Ollama on the host), port 3001 on 127.0.0.1
+# In Docker: open http://localhost:8080 (web client on 127.0.0.1 only; the server is not published)
 docker compose up -d
 docker compose logs -f server
 docker compose down
-docker compose build        # after code changes; `docker compose restart` after train-production
+docker compose up -d --build   # after code changes; `docker compose restart server` after train-production
 
-# Without Docker, hot reload (nodemon + ts-node)
-OLLAMA_URL=http://localhost:11434 OLLAMA_MODEL=qwen3.6:35b yarn workspace server dev
+# Without Docker, hot reload
+OLLAMA_URL=http://localhost:11434 OLLAMA_MODEL=qwen3.6:35b yarn workspace server dev   # 127.0.0.1:3001
+yarn workspace web-client dev                                                        # 127.0.0.1:5173
 ```
 
 ### Develop (hot reload with nodemon + ts-node)
@@ -78,20 +80,23 @@ yarn workspace js-bank-statement-categorizer categorize <file or folder...>
 
 ### Build TypeScript packages
 ```sh
-# All packages in dependency order (core first)
+# All packages in dependency order (core, then labeller and categorizer, then server; web client)
 yarn lerna run build
 
-# Or one at a time; js-bank-statement-core must be built before the labeller or categorizer run outside jest
+# Or one at a time; a package's dependencies must be built before it runs outside its tests
 yarn workspace js-bank-statement-core build
+yarn workspace js-bank-statement-labeller build
 yarn workspace js-bank-statement-categorizer build
-yarn workspace js-slack-bot build
+yarn workspace server build
+yarn workspace web-client build
 ```
 
 ### Test, typecheck, format
 ```sh
 yarn workspace <package> test
 (cd packages/<package> && npx tsc --noEmit -p .)   # the categorizer builds with tsconfig.build.json
-npx prettier --check "packages/js-bank-statement-*/src/**/*.ts"
+yarn workspace web-client check                     # svelte-check, in place of tsc
+npx prettier --check "packages/{js-bank-statement-*,server}/{src,test}/**/*.ts" "packages/web-client/src/**/*.ts"
 ```
 
 ### Run labeller CLI
@@ -138,7 +143,7 @@ docker run -p 8989:8888 --rm -v $(pwd)/notebooks:/home/jovyan/work transaction-m
 
 ## Architecture
 
-This is a Lerna monorepo with Yarn workspaces. Lerna manages the `packages/js-*` packages and `packages/server` (not `transaction-modeller`). Node modules are hoisted to the root. The current plan is in `PLAN.md`; an overview with diagrams is in `docs/overview.md`.
+This is a Lerna monorepo with Yarn workspaces. Lerna manages the `packages/js-*` packages, `packages/server` and `packages/web-client` (not `transaction-modeller`). Node modules are hoisted to the root. The current plan is in `PLAN.md`; an overview with diagrams is in `docs/overview.md`.
 
 ### Pipeline overview
 
@@ -147,8 +152,13 @@ Bank statement CSV (ASB / ANZ / Kiwibank)
   → [optional] js-bank-statement-labeller  — copies categories from existing ledger by date+amount match
   → js-bank-statement-categorizer          — ML inference → Money Wiz CSV
   → server                                 — HTTP: /api/categorize, /api/history, /upload
+  → web-client                             — the UI at http://localhost:8080
   → js-slack-bot                           — Slack UI: receives upload, calls /upload, posts CSV back
 ```
+
+### web-client
+
+The UI (`packages/web-client`): Svelte 5 with runes, Vite, Pico.css, no SvelteKit. Two pages, chosen by the URL hash: Categorize (statements → summary → download the CSV) and Update history (MoneyWiz export → per-account counts and the history change). Logic is plain TypeScript in `src/lib/` (`api.ts`, `format.ts`), tested with Vitest; components (`src/components/*.svelte`, kebab-case like every file) only display. Both pages stay mounted, so switching pages keeps a running request's result; the status lives in `app.svelte` and reloads after a history update. Files are shown by position, never by name. In Docker nginx serves the build on port 8080 and proxies `/api` (and the Slack bot's `/upload`) to the server (`nginx.conf`: `Host` passed through, 110 MB bodies, 5-minute timeout, Docker DNS re-resolved every 10 s, a strict Content-Security-Policy).
 
 ### server
 
@@ -260,7 +270,8 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 ## Tooling
 
 - Yarn workspaces + Lerna, TypeScript (CommonJS, `tsconfig.base.json`), jest with ts-jest, prettier (`.prettierrc`). No ESLint yet: module boundaries are kept by the `index.ts` rule and code review. Migrating to pnpm / ESM / ESLint is in the `PLAN.md` backlog.
-- Every change passes, for each touched package: `jest`, `tsc --noEmit`, and `prettier --check`.
+- Every change passes, for each touched package: `jest`, `tsc --noEmit`, and `prettier --check`. The web client uses Vitest, `svelte-check` instead of `tsc`, and prettier on its `.ts` files (`.svelte` files are not formatted: that needs `prettier-plugin-svelte`).
+- The web client is ESM (`"type": "module"`, bundler resolution); the Node packages stay CommonJS.
 - A package with shared fixtures in `test/` typechecks with `tsconfig.json` (`src` and `test`, no emit) and builds with `tsconfig.build.json` (`src` without tests). The categorizer does this.
 - Evaluation (`eval-all` in the categorizer) is the yardstick for accuracy changes: rerun it and compare `data/eval/report.json` with the baseline in `PLAN.md`.
 

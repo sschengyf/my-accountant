@@ -15,15 +15,17 @@ flowchart BT
 
   labeller --> core
   categorizer --> core
+  web["web-client<br/>UI: Svelte, served by nginx"]
   server --> categorizer
   server --> labeller
+  web -.->|HTTP /api| server
   slack -.->|HTTP| server
   categorizer -.->|runs train.py in Docker| modeller
 ```
 
 - `js-bank-statement-core` has no I/O and no dependencies on the other packages.
 - The labeller and the categorizer import core; they do not import each other. The server imports both through their package entries and is the only package that knows HTTP. Outside the server they share data through files: the labeller writes `data/labelled/`, the categorizer's `build-history` and evaluation read it.
-- The web client (`PLAN.md` stage 6) will call the server over HTTP only. The Slack bot calls the server's `/upload` until it is retired. `transaction-modeller` is not a workspace package; evaluation and `train-production` run its `train.py` in its Docker image.
+- The web client calls the server over HTTP only. The Slack bot calls the server's `/upload` until it is retired. `transaction-modeller` is not a workspace package; evaluation and `train-production` run its `train.py` in its Docker image.
 
 ## Data flow
 
@@ -39,13 +41,13 @@ flowchart LR
   config["config/accounts.json<br/>config/categories.json"]
   csv["MoneyWiz CSV"]
 
-  bank -->|"POST /api/categorize"| cat["server + categorizer"]
+  bank -->|"web client: Categorize"| cat["server + categorizer"]
   config --> cat
   history --> cat
   models --> cat
   cat --> csv -->|import, fix review rows| mw
   cat -->|saves each statement| raw
-  mw -->|"export all accounts,<br/>POST /api/history"| ledger
+  mw -->|"export all accounts,<br/>web client: Update history"| ledger
   raw --> lab["labeller"]
   ledger --> lab
   lab --> labelled
@@ -56,8 +58,8 @@ flowchart LR
 
 Two loops:
 
-- **Every month**: statements → `POST /api/categorize` (or the `categorize` CLI) → MoneyWiz CSV → import into MoneyWiz, fix and confirm the `[Review]` rows there. The server keeps each statement in `data/raw/<account>/`.
-- **Now and then** (refresh history): export the ledger from MoneyWiz and `POST /api/history`: the server replaces `data/raw/moneywiz.csv` (the old one goes to `data/backups/ledger/`), labels every account and rebuilds `history.json`. `yarn refresh-history` does the same from the command line with files put in place by hand. Retraining the ONNX models (`train-production`) and evaluation (`eval-all`) read the same labelled data.
+- **Every month**: statements → the web client's Categorize page (`POST /api/categorize`; or the `categorize` CLI) → MoneyWiz CSV → import into MoneyWiz, fix and confirm the `[Review]` rows there. The server keeps each statement in `data/raw/<account>/`.
+- **Now and then** (refresh history): export the ledger from MoneyWiz and drop it on the Update history page (`POST /api/history`): the server replaces `data/raw/moneywiz.csv` (the old one goes to `data/backups/ledger/`), labels every account and rebuilds `history.json`. `yarn refresh-history` does the same from the command line with files put in place by hand. Retraining the ONNX models (`train-production`) and evaluation (`eval-all`) read the same labelled data.
 
 ## Commands
 

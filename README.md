@@ -9,10 +9,11 @@ flowchart LR
     A[Bank statement CSV] -->|label by date+amount| B[js-bank-statement-labeller]
     B -->|labelled CSV| C[transaction-modeller]
     C -->|ONNX model| D[js-bank-statement-categorizer]
-    A -->|"POST /api/categorize"| S[server]
+    A -->|Categorize| W[web-client]
+    W -->|/api| S[server]
     S --> D
     S -->|Money Wiz CSV| M[MoneyWiz]
-    M -->|"ledger export, POST /api/history"| S
+    M -->|"ledger export, Update history"| W
     S --> B
 ```
 
@@ -30,6 +31,7 @@ Statements are imported as CSV only.
 - [`js-bank-statement-labeller`](packages/js-bank-statement-labeller/README.md) 🏷️ — labels transactions by matching against an existing ledger
 - [`js-bank-statement-categorizer`](packages/js-bank-statement-categorizer/README.md) 🔮 — classification (history, ONNX, Ollama) into a Money Wiz CSV
 - [`server`](packages/server/README.md) 🖥️ — the local HTTP service: statements to a Money Wiz CSV, ledger export to a refreshed history ([API](docs/server-api.md))
+- [`web-client`](packages/web-client/README.md) 🌐 — the local web UI
 - [`js-slack-bot`](packages/js-slack-bot/README.md) 🤖 — Slack bot (to be retired)
 - [`transaction-modeller`](packages/transaction-modeller/README.md) 🧠 — Jupyter environment for training and exporting the ONNX model
 
@@ -42,15 +44,16 @@ yarn install
 ## Run
 
 ```sh
-# The server in Docker, port 3001 on 127.0.0.1 only
+# In Docker, then open http://localhost:8080 (this machine only)
 docker compose up -d
 ```
 
 ## Development
 
 ```sh
-# Server with hot reload (port 3001)
+# Server and web client with hot reload (ports 3001 and 5173)
 yarn workspace server dev
+yarn workspace web-client dev
 
 # Slack bot (port 3002)
 yarn workspace js-slack-bot dev

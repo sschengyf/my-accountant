@@ -20,7 +20,10 @@ const deps = (overrides: Partial<AppDeps> = {}): AppDeps => ({
     accounts: [],
     history: { before: null, after: { accounts: 1, merchants: 2, rows: 3 } },
   }),
-  status: () => ({ status: ['history.json: loaded'], ollama: { model: 'mock-model' } }),
+  status: async () => ({
+    status: ['history.json: loaded'],
+    ollama: { model: 'mock-model', reachable: false },
+  }),
   encodeSummary: () => 'encoded',
   log: () => {},
   ...overrides,
@@ -53,7 +56,7 @@ describe('createApp', () => {
     const response = await fetch(`${base}/api/status`);
     expect(await response.json()).toEqual({
       status: ['history.json: loaded'],
-      ollama: { model: 'mock-model' },
+      ollama: { model: 'mock-model', reachable: false },
     });
   });
 

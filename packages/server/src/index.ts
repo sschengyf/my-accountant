@@ -33,9 +33,11 @@ const app = createApp({
       loadCategories: () => loadCategories(configDir),
       now: () => new Date(),
     }),
-  status: () => ({
+  status: async () => ({
     status: categorizer.status(),
-    ollama: categorizer.ollamaModel ? { model: categorizer.ollamaModel } : null,
+    ollama: categorizer.ollamaModel
+      ? { model: categorizer.ollamaModel, reachable: await categorizer.ollamaReachable() }
+      : null,
   }),
   encodeSummary,
   log,

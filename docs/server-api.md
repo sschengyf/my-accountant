@@ -1,6 +1,6 @@
 # Server API
 
-The HTTP interface of `packages/server`, the contract the web client (and any other client) is written against. The server listens on port 3001; in Docker it is reachable only from this machine (`127.0.0.1`).
+The HTTP interface of `packages/server`, the contract the web client (and any other client) is written against. The server listens on port 3001. In Docker it is not published on the host: the web client's nginx at http://localhost:8080 proxies `/api` to it. Without Docker (`yarn workspace server dev`) it is at http://127.0.0.1:3001.
 
 Common rules:
 
@@ -26,11 +26,11 @@ What the server runs with, the same as its startup log.
     "history.json: loaded (11 accounts, 859 merchants)",
     "Ollama: qwen3.6:35b, second opinion"
   ],
-  "ollama": { "model": "qwen3.6:35b" }
+  "ollama": { "model": "qwen3.6:35b", "reachable": true }
 }
 ```
 
-`ollama` is `null` when `OLLAMA_URL` and `OLLAMA_MODEL` are not set. Lines for missing or invalid files say so (for example `history.json: missing`).
+`ollama` is `null` when `OLLAMA_URL` and `OLLAMA_MODEL` are not set. `reachable` is whether Ollama answered just now (`GET /api/tags`, 2-second timeout); when it is `false`, uploads are classified by ONNX only. Lines for missing or invalid files say so (for example `history.json: missing`).
 
 ## `POST /api/categorize`
 
@@ -121,4 +121,4 @@ The error is accounts that could not be labelled (listed in `accounts`, the othe
 
 ## `POST /upload`
 
-For the Slack bot until it is retired; not for new clients. Multipart field `files` (or `file`), as for `/api/categorize`, without the header check. Returns the CSV as `text/csv` with the summary as JSON in the `X-Categorize-Summary` header (at most 4 KB, `"truncated": true` when cut). Saves nothing.
+For the Slack bot until it is retired; not for new clients. In Docker the web client's nginx proxies it too, so the bot uses `CATEGORIZER_API_URL=http://localhost:8080`. Multipart field `files` (or `file`), as for `/api/categorize`, without the header check. Returns the CSV as `text/csv` with the summary as JSON in the `X-Categorize-Summary` header (at most 4 KB, `"truncated": true` when cut). Saves nothing.

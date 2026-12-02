@@ -6,13 +6,14 @@ import { ledgerUpload, statementUpload, uploadedLedger, uploadedStatements } fro
 
 export const SUMMARY_HEADER = 'X-Categorize-Summary';
 
-export type Status = { status: string[]; ollama: { model: string } | null };
+// `reachable`: whether Ollama answered just now; configured but down means ONNX only.
+export type Status = { status: string[]; ollama: { model: string; reachable: boolean } | null };
 
 export type AppDeps = {
   categorize: (files: UploadedFile[]) => Promise<CategorizeResult>; // /upload: nothing is saved
   categorizeStatements: (files: UploadedFile[]) => Promise<CategorizeStatementsResult>;
   refreshHistory: (ledger: string) => RefreshHistoryResult;
-  status: () => Status;
+  status: () => Promise<Status>;
   encodeSummary: (summary: Summary) => string;
   log: (line: string) => void;
 };
@@ -50,9 +51,12 @@ export function createApp(deps: AppDeps) {
 
   app.use('/api', localHost);
 
-  app.get('/api/status', (req, res) => {
-    res.json(deps.status());
-  });
+  app.get(
+    '/api/status',
+    failing(async (req, res) => {
+      res.json(await deps.status());
+    }, log),
+  );
 
   // POST /upload: statements (multipart field `files`) → one MoneyWiz CSV with the summary in the
   // X-Categorize-Summary header. Kept for the Slack bot until it is retired; saves nothing.
