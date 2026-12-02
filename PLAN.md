@@ -705,6 +705,30 @@ flowchart LR
 - 所有包的测试、类型检查、prettier 和 `yarn lerna run build` 通过；`docker compose up -d --build` 后网页客户端照常生成 CSV、更新历史；server 的 `POST /upload` 返回 404，nginx 不再转发它（返回 405）。
 - 你完成仓库外的清理。
 
+### 阶段 8：依赖版本精确锁定
+
+状态：计划中（2026-12-03，来自 Backlog）。
+
+全局偏好要求每个依赖都写精确版本。现在 `package.json` 里有 37 处 `^`/`~`，Node 和 Yarn 没有固定，Docker 基础镜像只写到大版本或次版本，`transaction-modeller` 用的是 `latest`。安装已经冻结 lockfile（Dockerfile 里是 `yarn install --frozen-lockfile`），所以实际装的版本今天就是确定的；这一阶段让 `package.json` 和镜像标签也写明版本，以后升级是有意的改动。
+
+1. **npm 依赖**：根目录和 6 个包的 `package.json` 里的 `^`/`~` 都改成 `yarn.lock` 里现在装的版本，**不升级**。`yarn.lock` 应该只有键名变化（`foo@^1.2.3` → `foo@1.2.5`），装的版本不变。
+2. **Yarn 和 Node**：根 `package.json` 写 `"packageManager": "yarn@1.22.22"`（本机 corepack 现在用的就是这个版本）和 `"engines": { "node": "24.23.0" }`；加 `.nvmrc`（`24.23.0`），本机用 nvm 切到同一版本。
+3. **Docker 镜像**，写到补丁版本：
+   - `node:24-slim` → `node:24.23.0-slim`（今天 `24-slim` 指向的就是 24.23.0）；
+   - `nginxinc/nginx-unprivileged:1.28-alpine` → `1.28.2-alpine`；
+   - `transaction-modeller` 的 `quay.io/jupyter/scipy-notebook:latest` → 带日期的固定标签（实现时查本机现有镜像对应哪个标签，用同一个，免得训练环境变化）。它的 `pip install` 已经锁了版本，再加上现在没写版本、跟着 `sentence_transformers` 装进来的 `torch`（CPU 版）。
+4. **防止再出现**：加一个测试，检查所有 `package.json` 的依赖都是精确版本（只有数字和点），放在 core 的测试里（它不依赖其他包，最先跑）。Dockerfile 不加自动检查，靠审查。
+5. **文档**：AGENTS.md 的 Tooling 写明“依赖写精确版本，升级是单独的改动”和那条测试；README 的 Requirements 写 Node 版本。
+
+**备选（未采用）**：Docker 镜像按 digest（`@sha256:...`）锁，最严格但不好读，补丁版本标签对个人项目够用。
+
+**验收标准**
+
+- 所有 `package.json` 里没有 `^`、`~`、`*`、`latest`；新测试通过，故意改回 `^` 时失败。
+- `yarn install --frozen-lockfile` 通过，`yarn.lock` 里每个包装的版本和改之前相同。
+- 所有包的测试、类型检查、prettier 和 `yarn lerna run build` 通过；`docker compose up -d --build` 后网页照常工作。
+- `transaction-modeller` 镜像能构建，`eval-all` 的结果和改之前的基线相同。如果 torch 版本和以前不同，在这里记下差异。
+
 ## Backlog
 
 - 待确认交易的确认结果写回 `history.json`，下次直接命中。
@@ -714,11 +738,6 @@ flowchart LR
 - 合并多家银行数据训练一个模型。
 - 比较其他本地模型（2026-11-24）：阶段 4 先用已有的 `qwen3.6:35b`。以后在商户分组评估集上比较 Gemma 4 26B、Qwen 3.6 27B dense（GGUF 版本支持 JSON schema）等，按准确率选，再看速度以及能否与简报 agent 共用同一个模型（64 GB 内存同时加载两个模型会比较紧）。模型由 `OLLAMA_MODEL` 决定，换模型不用改代码。
 - 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm。
-- 依赖版本精确锁定（2026-11-29）：现在的依赖版本不是精确版本，要全部改成精确版本，不再用 `^`、`~`、`latest`。范围：
-  - 各 `package.json` 的依赖（约 48 处 `^`/`~`），改成 `yarn.lock` 里实际安装的版本，安装时冻结 lockfile（`yarn install --frozen-lockfile`）；
-  - 包管理器版本写进根 `package.json` 的 `packageManager`，Node 版本也固定；
-  - Docker 基础镜像写到补丁版本（`node:24-slim`、`nginx-unprivileged:1.28-alpine` 等），`transaction-modeller` 不再用 `latest`，其中 `pip install` 的包也锁版本；
-  - 改完重建镜像并确认容器能启动，全部测试通过。
 
 ## 待你决定 / 确认
 
