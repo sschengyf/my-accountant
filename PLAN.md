@@ -660,6 +660,8 @@ flowchart LR
 
 ### 阶段 6：网页客户端
 
+状态：代码完成（2026-11-29），待你验收。实现说明：客户端在 http://localhost:8080（nginx 用非 root 的 `nginxinc/nginx-unprivileged` 镜像，监听 8080）；server 不再映射到宿主机，只经客户端代理访问，Slack bot 的 `/upload` 也经 nginx 转发（`CATEGORIZER_API_URL=http://localhost:8080`）；页头的 Ollama 状态由 server 实际探测（`/api/status` 增加 `reachable`），没配置、连不上、正常三种分开显示；`OLLAMA_URL=`（空）可关掉 Ollama；响应类型按接口文档在客户端单独写一份，不依赖 server 的代码；`.svelte` 文件没有用 prettier 格式化（要再加 `prettier-plugin-svelte`），类型由 `svelte-check` 检查；nginx 加了只允许本站文件的 Content-Security-Policy。
+
 1. 新包 `packages/web-client`：Svelte 5 + Vite + Pico.css，TypeScript；不用 SvelteKit（服务端是 server）；不用 UI 组件库，页面特有的样式写在组件的 `<style>` 里（2026-11-28 决定）。界面用英文。
 2. 两个页面：
    - **Categorize**：拖入或选择多个流水 → 显示每个文件识别到的账户（按“第几个文件”，不显示文件名）、汇总（各来源笔数、转账、未输出的转入、警告、导入提示）→ 下载 `money-wiz-<UTC 时间到秒>Z.csv`。处理期间显示进行中（Ollama 最多 3 分钟）。
@@ -685,7 +687,12 @@ flowchart LR
 - labeller 用 `accounts.json` 的 `bank` 和 `moneyWizName` 定位账户，不再依赖“账户名以银行名开头、目录名等于 slug”的约定（阶段 5 只做检查和警告）。
 - 合并多家银行数据训练一个模型。
 - 比较其他本地模型（2026-11-24）：阶段 4 先用已有的 `qwen3.6:35b`。以后在商户分组评估集上比较 Gemma 4 26B、Qwen 3.6 27B dense（GGUF 版本支持 JSON schema）等，按准确率选，再看速度以及能否与简报 agent 共用同一个模型（64 GB 内存同时加载两个模型会比较紧）。模型由 `OLLAMA_MODEL` 决定，换模型不用改代码。
-- 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm、依赖版本精确锁定。
+- 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm。
+- 依赖版本精确锁定（2026-11-29）：现在的依赖版本不是精确版本，要全部改成精确版本，不再用 `^`、`~`、`latest`。范围：
+  - 各 `package.json` 的依赖（约 48 处 `^`/`~`），改成 `yarn.lock` 里实际安装的版本，安装时冻结 lockfile（`yarn install --frozen-lockfile`）；
+  - 包管理器版本写进根 `package.json` 的 `packageManager`，Node 版本也固定；
+  - Docker 基础镜像写到补丁版本（`node:24-slim`、`nginx-unprivileged:1.28-alpine` 等），`transaction-modeller` 不再用 `latest`，其中 `pip install` 的包也锁版本；
+  - 改完重建镜像并确认容器能启动，全部测试通过。Slack bot 和 GCP 下线后删掉的文件（旧 Dockerfile、部署工作流）不用改。
 
 ## 待你决定 / 确认
 
