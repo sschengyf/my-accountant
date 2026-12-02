@@ -660,7 +660,7 @@ flowchart LR
 
 ### 阶段 6：网页客户端
 
-状态：代码完成（2026-11-29），待你验收。实现说明：客户端在 http://localhost:8080（nginx 用非 root 的 `nginxinc/nginx-unprivileged` 镜像，监听 8080）；server 不再映射到宿主机，只经客户端代理访问，Slack bot 的 `/upload` 也经 nginx 转发（`CATEGORIZER_API_URL=http://localhost:8080`）；页头的 Ollama 状态由 server 实际探测（`/api/status` 增加 `reachable`），没配置、连不上、正常三种分开显示；`OLLAMA_URL=`（空）可关掉 Ollama；响应类型按接口文档在客户端单独写一份，不依赖 server 的代码；`.svelte` 文件没有用 prettier 格式化（要再加 `prettier-plugin-svelte`），类型由 `svelte-check` 检查；nginx 加了只允许本站文件的 Content-Security-Policy。
+状态：已完成（2026-12-02，commits `d080a7b`、`139c765`）。你本人验收通过（2026-12-02）。实现说明：客户端在 http://localhost:8080（nginx 用非 root 的 `nginxinc/nginx-unprivileged` 镜像，监听 8080）；server 不再映射到宿主机，只经客户端代理访问，Slack bot 的 `/upload` 也经 nginx 转发（`CATEGORIZER_API_URL=http://localhost:8080`）；页头的 Ollama 状态由 server 实际探测（`/api/status` 增加 `reachable`），没配置、连不上、正常三种分开显示；`OLLAMA_URL=`（空）可关掉 Ollama；响应类型按接口文档在客户端单独写一份，不依赖 server 的代码；`.svelte` 文件没有用 prettier 格式化（要再加 `prettier-plugin-svelte`），类型由 `svelte-check` 检查；nginx 加了只允许本站文件的 Content-Security-Policy。
 
 1. 新包 `packages/web-client`：Svelte 5 + Vite + Pico.css，TypeScript；不用 SvelteKit（服务端是 server）；不用 UI 组件库，页面特有的样式写在组件的 `<style>` 里（2026-11-28 决定）。界面用英文。
 2. 两个页面：
