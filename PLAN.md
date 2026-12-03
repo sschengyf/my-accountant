@@ -683,7 +683,7 @@ flowchart LR
 
 ### 阶段 7：下线 Slack bot 和 GCP 部署
 
-状态：进行中（2026-12-03）。
+状态：已完成（2026-12-03，commits `d4a054e`、`9454679`）。你完成了仓库外的清理（GCP、GitHub secrets、Slack app、`.env`，2026-12-03）。
 
 网页客户端已经验收（阶段 6），Slack bot 和 GCP 上的旧版本不再需要。只删除，不加新功能。
 
@@ -707,7 +707,13 @@ flowchart LR
 
 ### 阶段 8：依赖版本精确锁定
 
-状态：计划中（2026-12-03，来自 Backlog）。
+状态：代码完成（2026-12-03），待你验收。实现说明：
+- npm：32 处改成 `yarn.lock` 里装的版本（计划写的 37 是按行数的估计），重装后每个包装的版本和改之前完全相同。
+- 本机 Node 24.21.0 和 `engines` 不一致时 Yarn 1 拒绝安装；已用 nvm 装好 24.23.0（`nvm use` 按 `.nvmrc` 切换），nvm 的默认版本没动。
+- `transaction-modeller`：本机镜像正好建在 `scipy-notebook:2026-11-16` 上（各层相同），就用这个标签。只锁 torch 不够：重建时 `filelock`、`regex` 也漂移了。改为把训练模型用的那个镜像的 `pip freeze`（`==` 的 21 行，conda 自带的包由基础镜像标签固定）存成 `constraints.txt`，安装时 `-c` 约束；重建后 `pip freeze` 与原镜像完全相同。apt 的 `build-essential`、`cmake` 只在构建时用、装完即删，没锁。
+- 检查版本的测试没有按计划放在 core（审查指出 core 只管领域、不做 I/O），改放仓库根目录的 `tooling/exact-versions.test.ts`，用根目录的 jest（`yarn test:tooling`，`tooling/tsconfig.json` 做类型检查）。除了 `package.json`，还检查 `packageManager`、`engines`、`.nvmrc` 与所有 `node:` 镜像是同一个 Node 版本，以及所有基础镜像的标签是补丁版本或日期。Python 的约束文件不在测试里。
+- `transaction-modeller` 的 `Dockerfile` 只写包名，版本只在 `constraints.txt` 一处；`--build-arg PIP_CONSTRAINTS=` 用于升级时装最新版本再重新生成。torch 仍是 `2.15.0+cpu`，和以前相同。
+- `eval-all`（不开 Ollama）改前改后各跑一次：报告除耗时以外完全相同。
 
 全局偏好要求每个依赖都写精确版本。现在 `package.json` 里有 37 处 `^`/`~`，Node 和 Yarn 没有固定，Docker 基础镜像只写到大版本或次版本，`transaction-modeller` 用的是 `latest`。安装已经冻结 lockfile（Dockerfile 里是 `yarn install --frozen-lockfile`），所以实际装的版本今天就是确定的；这一阶段让 `package.json` 和镜像标签也写明版本，以后升级是有意的改动。
 
@@ -738,6 +744,7 @@ flowchart LR
 - 合并多家银行数据训练一个模型。
 - 比较其他本地模型（2026-11-24）：阶段 4 先用已有的 `qwen3.6:35b`。以后在商户分组评估集上比较 Gemma 4 26B、Qwen 3.6 27B dense（GGUF 版本支持 JSON schema）等，按准确率选，再看速度以及能否与简报 agent 共用同一个模型（64 GB 内存同时加载两个模型会比较紧）。模型由 `OLLAMA_MODEL` 决定，换模型不用改代码。
 - 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm。
+- `@types/node` 是 22.x，运行时是 Node 24（阶段 8 审查发现，2026-12-03）：升级到 24.x，跑类型检查。
 
 ## 待你决定 / 确认
 
