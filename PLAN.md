@@ -707,7 +707,7 @@ flowchart LR
 
 ### 阶段 8：依赖版本精确锁定
 
-状态：代码完成（2026-12-03），待你验收。实现说明：
+状态：已完成（2026-12-03，commits `953983f`、`f1e5df6`）。你本人验收通过（2026-12-03）。实现说明：
 - npm：32 处改成 `yarn.lock` 里装的版本（计划写的 37 是按行数的估计），重装后每个包装的版本和改之前完全相同。
 - 本机 Node 24.21.0 和 `engines` 不一致时 Yarn 1 拒绝安装；已用 nvm 装好 24.23.0（`nvm use` 按 `.nvmrc` 切换），nvm 的默认版本没动。
 - `transaction-modeller`：本机镜像正好建在 `scipy-notebook:2026-11-16` 上（各层相同），就用这个标签。只锁 torch 不够：重建时 `filelock`、`regex` 也漂移了。改为把训练模型用的那个镜像的 `pip freeze`（`==` 的 21 行，conda 自带的包由基础镜像标签固定）存成 `constraints.txt`，安装时 `-c` 约束；重建后 `pip freeze` 与原镜像完全相同。apt 的 `build-essential`、`cmake` 只在构建时用、装完即删，没锁。
