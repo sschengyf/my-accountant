@@ -1,0 +1,24 @@
+# pip freeze of the image the models were trained with (2026-11-18, linux/arm64), as constraints:
+# every package pip installs, direct or not, gets exactly this version. Packages that come with the
+# base image are fixed by its dated tag. Regenerate deliberately (see README.md).
+coloredlogs==15.0.1
+faiss-cpu==1.11.0
+filelock==4.2.12
+flatbuffers==25.12.19
+hf-xet==1.1.2
+huggingface-hub==0.33.5
+humanfriendly==10.0
+matplotlib==3.11.2
+munkres==1.1.4
+onnx==1.17.0
+onnxconverter-common==1.16.0
+onnxruntime==1.20.1
+regex==2026.11.15
+safetensors==0.8.0
+scikit-learn==1.6.1
+sentence-transformers==4.1.0
+setuptools==84.2.1
+skl2onnx==1.18.0
+tokenizers==0.21.4
+torch==2.15.0+cpu
+transformers==4.53.3

@@ -8,7 +8,7 @@
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
-    "commander": "^13.1.0",
+    "commander": "13.1.0",
     "js-bank-statement-core": "1.0.0"
   },
   "scripts": {
@@ -27,8 +27,8 @@
     }
   },
   "devDependencies": {
-    "@types/jest": "^30.0.0",
-    "jest": "^30.3.0",
-    "ts-jest": "^29.4.9"
+    "@types/jest": "30.0.0",
+    "jest": "30.3.0",
+    "ts-jest": "29.4.9"
   }
 }

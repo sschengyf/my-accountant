@@ -6,17 +6,39 @@
   "author": "Ivan Cheng",
   "license": "UNLICENSED",
   "private": true,
+  "packageManager": "yarn@1.22.22",
+  "engines": {
+    "node": "24.23.0"
+  },
   "workspaces": [
     "packages/*"
   ],
   "devDependencies": {
-    "@types/node": "^22.13.4",
-    "lerna": "^8.1.9",
-    "prettier": "^3.5.3",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.7.3"
+    "@types/jest": "29.5.14",
+    "@types/node": "22.13.10",
+    "jest": "29.7.0",
+    "lerna": "8.2.1",
+    "prettier": "3.5.3",
+    "ts-jest": "29.4.9",
+    "ts-node": "10.9.2",
+    "typescript": "5.8.2"
+  },
+  "jest": {
+    "roots": [
+      "<rootDir>/tooling"
+    ],
+    "testEnvironment": "node",
+    "transform": {
+      "^.+\\.ts$": [
+        "ts-jest",
+        {
+          "tsconfig": "tooling/tsconfig.json"
+        }
+      ]
+    }
   },
   "scripts": {
+    "test:tooling": "jest",
     "refresh-history": "yarn workspace js-bank-statement-labeller label-bank-statement && yarn workspace js-bank-statement-categorizer build-history"
   }
 }

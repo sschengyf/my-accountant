@@ -32,13 +32,14 @@ Statements are imported as CSV only, under the file names the banks gave them.
 ## Requirements
 
 - Docker Desktop (set it to start at login, or the service is not running after a restart).
-- For development and the command line tools: Node 24 and Yarn 1.
+- For development and the command line tools: Node 24.23.0 (`.nvmrc`; with nvm, `nvm use`) and Yarn 1.22.22 (`corepack enable` picks it up from `package.json`).
 - Optional: [Ollama](https://ollama.com) with a model (default `qwen3.6:35b`). Without it, classification uses ONNX only.
 
 ## First-time setup
 
 ```sh
-yarn install
+nvm use
+yarn install --frozen-lockfile
 ```
 
 1. `config/accounts.json`: your accounts, from [`config/accounts.example.json`](config/accounts.example.json): the MoneyWiz name, bank and account number of each account statements come from, notes, and identifiers for transfer rules.
