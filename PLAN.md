@@ -737,7 +737,7 @@ flowchart LR
 
 ### 阶段 9：网页客户端的界面改进
 
-状态：代码完成（2026-12-03），待你验收。实现说明：
+状态：已完成（2026-12-09，commits `48c1cdc`、`89ce969`）。你本人验收通过（2026-12-09，用真实流水分类并更新了历史）。实现说明：
 - 偏离计划的一处：状态栏要标出配置文件的问题，但客户端不能去解析状态行的文字，所以 `/api/status` 加了 `files`（每个文件的 `loaded` / `missing` / `invalid`，来自 categorizer 新的 `sourceStates`）。只是新增字段，原有字段不变。
 - 状态栏三个标签：Server、Ollama（模型名 / not answering, ONNX only / off）、配置和历史（都加载了，或者哪个文件缺失、无效；旧版 server 没有 `files` 时显示 unknown，不当作出错）。和计划第 2 点不同，标签上不显示历史的账户数和商户数：数字只在状态行文字里，客户端不解析文字，所以放在 Details 里（默认收起）。
 - 处理中的提示：已用时间；只有 Ollama 正在响应时才加“最多约 3 分钟”。计时器是 `src/lib/stopwatch.svelte.ts`，两个页面共用。
