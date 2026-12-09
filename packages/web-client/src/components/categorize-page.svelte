@@ -2,29 +2,41 @@
   import { categorize, type CategorizeResult } from '../lib/api';
   import { downloadCsv } from '../lib/download';
   import {
+    busyHint,
     chosenLabel,
     csvFileName,
-    fileLine,
+    fileRows,
     leftOutRows,
-    rowsWritten,
+    savedLine,
     sourceRows,
+    summaryCards,
     transfersLine,
   } from '../lib/format';
   import FileDrop from './file-drop.svelte';
+  import Icon from './icon.svelte';
+  import StatCards from './stat-cards.svelte';
+  import { stopwatch } from '../lib/stopwatch.svelte';
+
+  // Whether Ollama answers, from the status bar: uploads then take longer.
+  type Props = { ollama: boolean };
+  let { ollama }: Props = $props();
 
   let files = $state<File[]>([]);
   let busy = $state(false);
   let result = $state<CategorizeResult | null>(null);
   let fileName = $state('');
+  const clock = stopwatch();
 
   async function run() {
     busy = true;
+    clock.start();
     result = null;
     try {
       result = await categorize(files);
       fileName = csvFileName(new Date());
     } finally {
       busy = false;
+      clock.stop();
     }
   }
 
@@ -35,94 +47,162 @@
 </script>
 
 <article>
-  <header>
-    <h2>Categorize</h2>
-    <p>
-      Bank statements (CSV, as the bank named them) to one CSV for MoneyWiz. Each statement is also
-      kept for the next history update.
-    </p>
-  </header>
+  <p class="lead">
+    Drop the statements of any banks, accounts and dates, keeping the names the banks gave them. You
+    get one CSV to import into MoneyWiz; the statements are kept for the next history update.
+  </p>
 
   <FileDrop
-    label="Drop statements here, or choose them"
+    label="Drop statements here"
+    choose="choose files"
     chosen={chosenLabel(files.length, 'statement')}
     multiple
     disabled={busy}
     onfiles={choose}
+    onclear={() => choose([])}
   />
 
-  <button onclick={run} disabled={busy || files.length === 0} aria-busy={busy}>
+  <div class="run">
+    <button onclick={run} disabled={busy || files.length === 0} aria-busy={busy}>
+      {busy ? 'Categorizing…' : 'Categorize'}
+    </button>
     {#if busy}
-      Categorizing… (up to 3 minutes with Ollama)
-    {:else if files.length === 0}
-      Choose statements first
-    {:else}
-      Categorize
+      <small>{busyHint(clock.ms, ollama)}</small>
     {/if}
-  </button>
+  </div>
 </article>
 
+<div aria-live="polite">
 {#if result}
-  <article>
+  <section class="result" aria-label="Result">
     {#if !result.ok}
-      <p class="problem">{result.error}</p>
+      <div class="alert tone-problem"><strong>No CSV.</strong> {result.error}</div>
     {/if}
     {#if result.summary}
       {@const summary = result.summary}
-      <h3>Files</h3>
-      <ul>
-        {#each summary.files as file, i}
-          <li class:problem={'error' in file}>{fileLine(file, i)}</li>
-        {/each}
-      </ul>
       {#if result.ok}
-        <h3>Rows in the CSV: {rowsWritten(summary.sources)}</h3>
-        <table>
-          <tbody>
-            {#each sourceRows(summary.sources) as row}
-              <tr><td>{row.label}</td><td class="count">{row.count}</td></tr>
-            {/each}
-          </tbody>
-        </table>
-        <p>
-          {transfersLine(summary.transfers)}
-          {#if leftOutRows(summary.leftOut).length > 0}
-            Incoming transfers left out (booked from the other account): {leftOutRows(
-              summary.leftOut,
-            ).join(', ')}.
-          {/if}
-        </p>
-        <p><small>Statements kept for the history: {summary.saved} new.</small></p>
-      {/if}
-      {#if summary.warnings.length > 0}
-        <h3>Warnings</h3>
-        <ul>
-          {#each summary.warnings as warning}
-            <li class="problem">{warning}</li>
-          {/each}
-        </ul>
-      {/if}
-      {#if result.ok}
-        <h3>Importing into MoneyWiz</h3>
-        <ul>
-          {#each summary.hints as hint}
-            <li>{hint}</li>
-          {/each}
-          <li>Rows to check have [Review] in the description.</li>
-        </ul>
         {@const csv = result.csv}
-        <button onclick={() => downloadCsv(csv, fileName)}>Download {fileName}</button>
+        <StatCards cards={summaryCards(summary)} />
+        <div class="download">
+          <button onclick={() => downloadCsv(csv, fileName)}>
+            <Icon name="download" /> Download CSV
+          </button>
+          <small>{fileName}</small>
+        </div>
+      {/if}
+
+      {#if summary.warnings.length > 0}
+        <div class="alert tone-warn">
+          <strong>Check</strong>
+          <ul>
+            {#each summary.warnings as warning}
+              <li>{warning}</li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
+      <article>
+        <h3>Files</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th class="num">#</th><th>Account</th><th class="num">Rows</th></tr>
+            </thead>
+            <tbody>
+              {#each fileRows(summary.files) as row}
+                <tr>
+                  <td class="num">{row.position}</td>
+                  {#if row.error !== undefined}
+                    <td colspan="2" class="error">Not processed. {row.error}</td>
+                  {:else}
+                    <td>{row.account}</td>
+                    <td class="num">{row.rows}</td>
+                  {/if}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        {#if result.ok}
+          {@const leftOut = leftOutRows(summary.leftOut)}
+          <p class="transfers">
+            {transfersLine(summary.transfers)}
+            {#if leftOut.length > 0}
+              Left out, because MoneyWiz books them from the other account's outgoing transfer:
+              {leftOut.join(', ')}.
+            {/if}
+          </p>
+          <details>
+            <summary>Where the rows came from</summary>
+            <table>
+              <tbody>
+                {#each sourceRows(summary.sources) as row}
+                  <tr><td>{row.label}</td><td class="num">{row.count}</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          </details>
+        {/if}
+      </article>
+
+      {#if result.ok}
+        <article>
+          <h3>Import into MoneyWiz</h3>
+          <ol class="steps">
+            {#each summary.hints as hint}
+              <li>{hint}</li>
+            {/each}
+            <li>Search for <code>[Review]</code> and set those categories.</li>
+          </ol>
+          <small class="saved">{savedLine(summary.saved)}</small>
+        </article>
       {/if}
     {/if}
-  </article>
+  </section>
 {/if}
+</div>
 
 <style>
-  .count {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
+  .download {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: var(--pico-spacing);
   }
-  .problem {
-    color: var(--pico-del-color);
+  .download button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+  }
+  .download small {
+    color: var(--pico-muted-color);
+    font-family: var(--pico-font-family-monospace);
+  }
+  .error {
+    color: var(--tone-problem);
+  }
+  .transfers {
+    margin: var(--pico-spacing) 0 0.5rem;
+    font-size: 0.9rem;
+    color: var(--pico-muted-color);
+  }
+  details {
+    margin: 0;
+    font-size: 0.9rem;
+  }
+  details table {
+    margin: 0.5rem 0 0;
+  }
+  .steps {
+    padding-left: 1.25rem;
+  }
+  .steps li {
+    margin-bottom: 0.35rem;
+  }
+  .saved {
+    color: var(--pico-muted-color);
   }
 </style>

@@ -1,11 +1,16 @@
 import express, { Request, RequestHandler, Response } from 'express';
-import type { Summary, UploadedFile } from 'js-bank-statement-categorizer';
+import type { SourceState, Summary, UploadedFile } from 'js-bank-statement-categorizer';
 import type { CategorizeStatementsResult, RefreshHistoryResult } from '../use-cases';
 import { localHost, localOnly } from './local-only';
 import { ledgerUpload, statementUpload, uploadedLedger, uploadedStatements } from './uploads';
 
-// `reachable`: whether Ollama answered just now; configured but down means ONNX only.
-export type Status = { status: string[]; ollama: { model: string; reachable: boolean } | null };
+// `files`: each config or data file's state, so clients need not read the lines. `reachable`:
+// whether Ollama answered just now; configured but down means ONNX only.
+export type Status = {
+  status: string[];
+  files: SourceState[];
+  ollama: { model: string; reachable: boolean } | null;
+};
 
 export type AppDeps = {
   categorizeStatements: (files: UploadedFile[]) => Promise<CategorizeStatementsResult>;

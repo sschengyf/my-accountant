@@ -27,7 +27,11 @@ const statement = new File(['Type,Details'], '01-0000-0000001-00_Transactions.cs
 
 describe('getStatus', () => {
   it('returns the status', async () => {
-    const status = { status: ['history.json: loaded'], ollama: null };
+    const status = {
+      status: ['history.json: loaded'],
+      files: [{ name: 'history.json', state: 'loaded' }],
+      ollama: null,
+    };
     expect(await getStatus(fakeFetch(200, status))).toEqual({ ok: true, status });
   });
 
@@ -36,6 +40,13 @@ describe('getStatus', () => {
     expect(await getStatus(fakeFetch(502, '<html>Bad Gateway</html>'))).toEqual({
       ok: false,
       error: NOT_REACHABLE,
+    });
+  });
+
+  it('takes a status without files from an older server, with no files known', async () => {
+    expect(await getStatus(fakeFetch(200, { status: ['x'], ollama: null }))).toEqual({
+      ok: true,
+      status: { status: ['x'], files: [], ollama: null },
     });
   });
 

@@ -34,12 +34,16 @@ const app = createApp({
       loadCategories: () => loadCategories(configDir),
       now: () => new Date(),
     }),
-  status: async () => ({
-    status: categorizer.status(),
-    ollama: categorizer.ollamaModel
-      ? { model: categorizer.ollamaModel, reachable: await categorizer.ollamaReachable() }
-      : null,
-  }),
+  status: async () => {
+    const { lines, files } = categorizer.statusReport();
+    return {
+      status: lines,
+      files,
+      ollama: categorizer.ollamaModel
+        ? { model: categorizer.ollamaModel, reachable: await categorizer.ollamaReachable() }
+        : null,
+    };
+  },
   log,
 });
 

@@ -1,7 +1,13 @@
 // The server's responses, as documented in docs/server-api.md. The client depends on that
 // contract only, not on the server's code.
 
-export type Status = { status: string[]; ollama: { model: string; reachable: boolean } | null };
+export type FileState = { name: string; state: 'loaded' | 'missing' | 'invalid' };
+
+export type Status = {
+  status: string[];
+  files: FileState[];
+  ollama: { model: string; reachable: boolean } | null;
+};
 
 export type FileOutcome = { account: string; rows: number } | { error: string };
 

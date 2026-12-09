@@ -1,7 +1,14 @@
 import { Bank } from 'js-bank-statement-core';
 import { ollamaClassifier, ollamaConfig, onnxClassifier, pingOllama } from '../classifiers';
 import { configDirFrom, dataDirFrom, modelsDirFrom, onnxModelPath } from '../files';
-import { Layer3, loadSources, sourceStatus } from '../pipeline';
+import {
+  Layer3,
+  loadSources,
+  PipelineSources,
+  sourceStates,
+  sourceStatus,
+  SourceState,
+} from '../pipeline';
 import type { CategorizeDeps } from './categorize-files';
 
 export const OLLAMA_NOT_CONFIGURED = 'Ollama not configured (OLLAMA_URL, OLLAMA_MODEL): ONNX only.';
@@ -11,6 +18,7 @@ export const OLLAMA_NOT_CONFIGURED = 'Ollama not configured (OLLAMA_URL, OLLAMA_
 // and OLLAMA_MODEL are set (one per upload, shared by its banks).
 export function defaultDeps(env: NodeJS.ProcessEnv): CategorizeDeps & {
   status: () => string[];
+  statusReport: () => { lines: string[]; files: SourceState[] };
   ollamaModel: string | undefined;
   ollamaReachable: () => Promise<boolean>;
 } {
@@ -32,10 +40,17 @@ export function defaultDeps(env: NodeJS.ProcessEnv): CategorizeDeps & {
     },
     ollamaModel: ollama?.model,
     ollamaReachable: async () => (ollama ? pingOllama(ollama) : false),
-    // For the startup log: counts and the model name only.
-    status: () => [
-      ...sourceStatus(loadSources(configDir, dataDir)),
-      ollama ? `Ollama: ${ollama.model}, second opinion` : 'Ollama: not configured, ONNX only',
-    ],
+    // The status lines (for logs and people: counts and the model name only) and each file's
+    // state, from one read of the files so the two agree.
+    statusReport: () => statusReport(loadSources(configDir, dataDir), ollama?.model),
+    status: () => statusReport(loadSources(configDir, dataDir), ollama?.model).lines,
   };
 }
+
+const statusReport = (sources: PipelineSources, ollamaModel: string | undefined) => ({
+  lines: [
+    ...sourceStatus(sources),
+    ollamaModel ? `Ollama: ${ollamaModel}, second opinion` : 'Ollama: not configured, ONNX only',
+  ],
+  files: sourceStates(sources),
+});

@@ -1,18 +1,30 @@
 <script lang="ts">
   import { csvFiles, ignoredLine } from '../lib/format';
+  import Icon from './icon.svelte';
 
   type Props = {
     label: string;
-    // What is chosen so far, shown in place of the input's own text (which never sees a drop).
+    choose: string;
+    // What is chosen so far; empty when nothing is.
     chosen: string;
     multiple?: boolean;
     disabled?: boolean;
     onfiles: (files: File[]) => void;
+    onclear: () => void;
   };
-  let { label, chosen, multiple = false, disabled = false, onfiles }: Props = $props();
+  let { label, choose, chosen, multiple = false, disabled = false, onfiles, onclear }: Props =
+    $props();
   // Counted, not a flag: dragleave also fires when the pointer moves onto a child element.
   let dragDepth = $state(0);
   let ignored = $state(0);
+  let input: HTMLInputElement | undefined = $state();
+
+  // The Clear button goes away with the choice; focus moves to the file input instead.
+  function clear() {
+    ignored = 0;
+    onclear();
+    input?.focus();
+  }
 
   function take(list: FileList | null | undefined) {
     const { csv, ignored: notCsv } = csvFiles([...(list ?? [])]);
@@ -24,6 +36,8 @@
 <div
   class="drop"
   class:dragging={dragDepth > 0 && !disabled}
+  class:chosen={chosen !== ''}
+  class:disabled
   role="region"
   aria-label={label}
   ondragenter={() => dragDepth++}
@@ -35,46 +49,110 @@
     if (!disabled) take(event.dataTransfer?.files);
   }}
 >
-  <p>{label}</p>
-  <p class="chosen"><strong>{chosen}</strong></p>
+  <span class="glyph"><Icon name={chosen ? 'check' : 'upload'} size={28} /></span>
+  <p class="title">{chosen || label}</p>
+  <p class="actions">
+    {#if !chosen}or{/if}
+    <label class="choose"
+      ><input
+        bind:this={input}
+        type="file"
+        accept=".csv"
+        {multiple}
+        {disabled}
+        onchange={(event) => {
+          take(event.currentTarget.files);
+          event.currentTarget.value = '';
+        }}
+      />{chosen ? 'Choose again' : choose}</label
+    >
+    {#if chosen}
+      <span aria-hidden="true">·</span>
+      <button class="link" onclick={clear} {disabled}>Clear</button>
+    {/if}
+  </p>
   {#if ignored > 0}
     <p class="ignored">{ignoredLine(ignored)}</p>
   {/if}
-  <input
-    type="file"
-    accept=".csv"
-    {multiple}
-    {disabled}
-    onchange={(event) => {
-      take(event.currentTarget.files);
-      event.currentTarget.value = '';
-    }}
-  />
 </div>
 
 <style>
   .drop {
-    border: 2px dashed var(--pico-muted-border-color);
-    border-radius: var(--pico-border-radius);
-    padding: var(--pico-spacing);
-    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 2rem 1rem;
     margin-bottom: var(--pico-spacing);
+    text-align: center;
+    border: 2px dashed var(--pico-muted-border-color);
+    border-radius: var(--radius);
+    background: var(--pico-card-sectioning-background-color);
+    transition:
+      border-color 0.15s,
+      background 0.15s;
   }
   .drop.dragging {
     border-color: var(--pico-primary);
-    background: var(--pico-primary-background);
-    color: var(--pico-primary-inverse);
+    background: var(--pico-primary-focus);
   }
-  .drop input {
-    margin-bottom: 0;
-    /* The input's "No file chosen" is wrong after a drop: `chosen` says it instead. */
-    color: transparent;
+  .drop.chosen {
+    border-style: solid;
+    border-color: var(--tone-ok);
   }
-  .chosen {
-    margin-bottom: 0.5rem;
+  .drop.disabled {
+    opacity: 0.6;
+  }
+  .glyph {
+    display: inline-flex;
+    padding: 0.6rem;
+    border-radius: 50%;
+    color: var(--pico-primary);
+    background: var(--pico-primary-focus);
+  }
+  .chosen .glyph {
+    color: var(--tone-ok);
+    background: var(--tone-ok-bg);
+  }
+  p {
+    margin: 0;
+  }
+  .title {
+    font-weight: 600;
+  }
+  .actions {
+    color: var(--pico-muted-color);
+    font-size: 0.9rem;
+  }
+  .choose {
+    position: relative;
+    display: inline;
+    margin: 0;
+    color: var(--pico-primary);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  /* Hidden but focusable; Pico's input styles (full width, padding) must not apply. */
+  .choose input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    opacity: 0;
+  }
+  .choose:focus-within {
+    outline: 2px solid var(--pico-primary);
+    outline-offset: 2px;
+  }
+  .disabled .choose {
+    cursor: default;
   }
   .ignored {
-    color: var(--pico-del-color);
-    margin-bottom: 0.5rem;
+    color: var(--tone-warn);
+    font-size: 0.85rem;
   }
 </style>

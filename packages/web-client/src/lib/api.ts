@@ -60,7 +60,9 @@ export async function getStatus(fetchFn: Fetch = fetch): Promise<StatusResult> {
   if (!result.ok) return result;
   if (result.status !== 200) return { ok: false, error: errorOf(result.body, result.status) };
   if (!Array.isArray(result.body.status)) return { ok: false, error: 'Unexpected status answer.' };
-  return { ok: true, status: result.body as unknown as Status };
+  // A server from before `files` existed still answers; the files are then unknown.
+  const files = Array.isArray(result.body.files) ? result.body.files : [];
+  return { ok: true, status: { ...(result.body as unknown as Status), files } };
 }
 
 export async function categorize(files: File[], fetchFn: Fetch = fetch): Promise<CategorizeResult> {

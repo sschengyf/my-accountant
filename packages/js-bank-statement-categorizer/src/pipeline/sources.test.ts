@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { loadSources, sourceStatus, sourceWarnings } from './sources';
+import { loadSources, sourceStates, sourceStatus, sourceWarnings } from './sources';
 
 describe('sources', () => {
   let configDir: string;
@@ -26,6 +26,11 @@ describe('sources', () => {
       'accounts.json: loaded (1 accounts)',
       'categories.json: invalid ("categories" is empty.)',
       'history.json: missing',
+    ]);
+    expect(sourceStates(sources)).toEqual([
+      { name: 'accounts.json', state: 'loaded' },
+      { name: 'categories.json', state: 'invalid' },
+      { name: 'history.json', state: 'missing' },
     ]);
   });
 

@@ -26,9 +26,16 @@ What the server runs with, the same as its startup log.
     "history.json: loaded (11 accounts, 859 merchants)",
     "Ollama: qwen3.6:35b, second opinion"
   ],
+  "files": [
+    { "name": "accounts.json", "state": "loaded" },
+    { "name": "categories.json", "state": "loaded" },
+    { "name": "history.json", "state": "loaded" }
+  ],
   "ollama": { "model": "qwen3.6:35b", "reachable": true }
 }
 ```
+
+`files` gives each file's state (`loaded`, `missing` or `invalid`), so a client can flag a problem without reading the lines; the lines are for people.
 
 `ollama` is `null` when `OLLAMA_URL` and `OLLAMA_MODEL` are not set. `reachable` is whether Ollama answered just now (`GET /api/tags`, 2-second timeout); when it is `false`, uploads are classified by ONNX only. Lines for missing or invalid files say so (for example `history.json: missing`).
 
