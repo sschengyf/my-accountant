@@ -5,7 +5,6 @@ Labels bank statements with the categories and transfers already recorded in Mon
 ## Usage
 
 ```bash
-yarn install
 yarn workspace js-bank-statement-labeller label-bank-statement [account-dir...]
 ```
 

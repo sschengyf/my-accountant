@@ -8,6 +8,7 @@ export type {
   Summary,
   UploadedFile,
 } from './categorize';
+export type { SourceState } from './pipeline';
 export { loadCategories } from './config';
 export { configDirFrom, dataDirFrom, historyPath, writeFileAtomic } from './files';
 export type { FileState } from './files';

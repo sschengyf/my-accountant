@@ -683,7 +683,7 @@ flowchart LR
 
 ### 阶段 7：下线 Slack bot 和 GCP 部署
 
-状态：进行中（2026-12-03）。
+状态：已完成（2026-12-03，commits `d4a054e`、`9454679`）。你完成了仓库外的清理（GCP、GitHub secrets、Slack app、`.env`，2026-12-03）。
 
 网页客户端已经验收（阶段 6），Slack bot 和 GCP 上的旧版本不再需要。只删除，不加新功能。
 
@@ -705,6 +705,74 @@ flowchart LR
 - 所有包的测试、类型检查、prettier 和 `yarn lerna run build` 通过；`docker compose up -d --build` 后网页客户端照常生成 CSV、更新历史；server 的 `POST /upload` 返回 404，nginx 不再转发它（返回 405）。
 - 你完成仓库外的清理。
 
+### 阶段 8：依赖版本精确锁定
+
+状态：已完成（2026-12-03，commits `953983f`、`f1e5df6`）。你本人验收通过（2026-12-03）。实现说明：
+- npm：32 处改成 `yarn.lock` 里装的版本（计划写的 37 是按行数的估计），重装后每个包装的版本和改之前完全相同。
+- 本机 Node 24.21.0 和 `engines` 不一致时 Yarn 1 拒绝安装；已用 nvm 装好 24.23.0（`nvm use` 按 `.nvmrc` 切换），nvm 的默认版本没动。
+- `transaction-modeller`：本机镜像正好建在 `scipy-notebook:2026-11-16` 上（各层相同），就用这个标签。只锁 torch 不够：重建时 `filelock`、`regex` 也漂移了。改为把训练模型用的那个镜像的 `pip freeze`（`==` 的 21 行，conda 自带的包由基础镜像标签固定）存成 `constraints.txt`，安装时 `-c` 约束；重建后 `pip freeze` 与原镜像完全相同。apt 的 `build-essential`、`cmake` 只在构建时用、装完即删，没锁。
+- 检查版本的测试没有按计划放在 core（审查指出 core 只管领域、不做 I/O），改放仓库根目录的 `tooling/exact-versions.test.ts`，用根目录的 jest（`yarn test:tooling`，`tooling/tsconfig.json` 做类型检查）。除了 `package.json`，还检查 `packageManager`、`engines`、`.nvmrc` 与所有 `node:` 镜像是同一个 Node 版本，以及所有基础镜像的标签是补丁版本或日期。Python 的约束文件不在测试里。
+- `transaction-modeller` 的 `Dockerfile` 只写包名，版本只在 `constraints.txt` 一处；`--build-arg PIP_CONSTRAINTS=` 用于升级时装最新版本再重新生成。torch 仍是 `2.15.0+cpu`，和以前相同。
+- `eval-all`（不开 Ollama）改前改后各跑一次：报告除耗时以外完全相同。
+
+全局偏好要求每个依赖都写精确版本。现在 `package.json` 里有 37 处 `^`/`~`，Node 和 Yarn 没有固定，Docker 基础镜像只写到大版本或次版本，`transaction-modeller` 用的是 `latest`。安装已经冻结 lockfile（Dockerfile 里是 `yarn install --frozen-lockfile`），所以实际装的版本今天就是确定的；这一阶段让 `package.json` 和镜像标签也写明版本，以后升级是有意的改动。
+
+1. **npm 依赖**：根目录和 6 个包的 `package.json` 里的 `^`/`~` 都改成 `yarn.lock` 里现在装的版本，**不升级**。`yarn.lock` 应该只有键名变化（`foo@^1.2.3` → `foo@1.2.5`），装的版本不变。
+2. **Yarn 和 Node**：根 `package.json` 写 `"packageManager": "yarn@1.22.22"`（本机 corepack 现在用的就是这个版本）和 `"engines": { "node": "24.23.0" }`；加 `.nvmrc`（`24.23.0`），本机用 nvm 切到同一版本。
+3. **Docker 镜像**，写到补丁版本：
+   - `node:24-slim` → `node:24.23.0-slim`（今天 `24-slim` 指向的就是 24.23.0）；
+   - `nginxinc/nginx-unprivileged:1.28-alpine` → `1.28.2-alpine`；
+   - `transaction-modeller` 的 `quay.io/jupyter/scipy-notebook:latest` → 带日期的固定标签（实现时查本机现有镜像对应哪个标签，用同一个，免得训练环境变化）。它的 `pip install` 已经锁了版本，再加上现在没写版本、跟着 `sentence_transformers` 装进来的 `torch`（CPU 版）。
+4. **防止再出现**：加一个测试，检查所有 `package.json` 的依赖都是精确版本（只有数字和点），放在 core 的测试里（它不依赖其他包，最先跑）。Dockerfile 不加自动检查，靠审查。
+5. **文档**：AGENTS.md 的 Tooling 写明“依赖写精确版本，升级是单独的改动”和那条测试；README 的 Requirements 写 Node 版本。
+
+**备选（未采用）**：Docker 镜像按 digest（`@sha256:...`）锁，最严格但不好读，补丁版本标签对个人项目够用。
+
+**验收标准**
+
+- 所有 `package.json` 里没有 `^`、`~`、`*`、`latest`；新测试通过，故意改回 `^` 时失败。
+- `yarn install --frozen-lockfile` 通过，`yarn.lock` 里每个包装的版本和改之前相同。
+- 所有包的测试、类型检查、prettier 和 `yarn lerna run build` 通过；`docker compose up -d --build` 后网页照常工作。
+- `transaction-modeller` 镜像能构建，`eval-all` 的结果和改之前的基线相同。如果 torch 版本和以前不同，在这里记下差异。
+
+### 阶段 9：网页客户端的界面改进
+
+状态：已完成（2026-12-09，commits `48c1cdc`、`89ce969`）。你本人验收通过（2026-12-09，用真实流水分类并更新了历史）。实现说明：
+- 偏离计划的一处：状态栏要标出配置文件的问题，但客户端不能去解析状态行的文字，所以 `/api/status` 加了 `files`（每个文件的 `loaded` / `missing` / `invalid`，来自 categorizer 新的 `sourceStates`）。只是新增字段，原有字段不变。
+- 状态栏三个标签：Server、Ollama（模型名 / not answering, ONNX only / off）、配置和历史（都加载了，或者哪个文件缺失、无效；旧版 server 没有 `files` 时显示 unknown，不当作出错）。和计划第 2 点不同，标签上不显示历史的账户数和商户数：数字只在状态行文字里，客户端不解析文字，所以放在 Details 里（默认收起）。
+- 处理中的提示：已用时间；只有 Ollama 正在响应时才加“最多约 3 分钟”。计时器是 `src/lib/stopwatch.svelte.ts`，两个页面共用。
+- server 每次 `/api/status` 只读一次配置和历史文件，状态行和 `files` 来自同一次读取（categorizer 的 `statusReport`）。
+- 结果：Categorize 是四张数字卡片（CSV 行数、待确认、转账、文件）加下载按钮，警告是黄色框，文件是表格，来源笔数收进可展开的一行，导入步骤编号；Update history 是成功或失败的提示框、三张卡片（带变化）和账户表格（±3 天的匹配数并进 Matched 列，窄屏放得下）。
+- 截图用虚构数据：示例配置的账户改名为 `ASB Mock Company`、`Kiwibank Mock Everyday`（账户名要以银行名开头才保存流水），另起 server 用临时目录；截图在 `agent-context/ui-before/`、`ui-after/`。
+- nginx 给 `manifest.webmanifest` 指定了 `application/manifest+json`（nginx 不认这个扩展名，又开了 nosniff）。
+
+功能不变，只改布局和样式（2026-12-03 你提出：功能没问题，但 layout 太粗糙）。接口只新增 `/api/status` 的 `files`（见实现说明），其余不改。继续用 Pico.css，不加 UI 组件库；页面特有的样式写在组件里，共用的颜色和间距写成 CSS 变量，深色和浅色跟随系统。界面仍是英文。
+
+现在的问题（截图看到的）：状态栏把配置文件的加载状态原样列出来，Ollama 重复一行，Refresh 单独占一行；导航看不出当前页面；拖放区文字居中而选择按钮靠左，虚线框几乎看不见；主按钮禁用时写着 "Choose statements first"，像能点；桌面上内容铺满约 1200px，行太长；结果是一串标题、列表和表格，下载按钮在最底下。
+
+1. **整体**：内容居中，最大宽度约 760px；页头是应用名加两个分段式标签（Categorize / Update history），当前页面明显高亮。手机宽度（390px）下一列排列。
+2. **状态栏**：一行小标签：Server、Ollama（on: 模型名 / not answering / off）、History（账户数、商户数）。配置文件有问题时（缺失、校验失败）对应标签变成警告色。完整的状态行放在可展开的 “Details” 里，默认收起。Refresh 是标签行末尾的小按钮。
+3. **每页的结构**：一句说明 → 拖放区 → 主按钮 → 结果。页面标题不再重复导航里的名字，说明文字缩短，导出要求（all accounts、all dates、`YYYY/MM/DD`）在 Update history 页做成醒目的一行。
+4. **拖放区**：更大、居中，有图标（内联 SVG）；“choose files” 是区内的按钮，隐藏浏览器自带的文件输入框；选好后显示 “3 statements chosen” 和 Clear；拖动经过时高亮。
+5. **主按钮**：文字固定（Categorize / Update history），没选文件时禁用。处理中显示已用时间（例如 “Categorizing… 0:42”，开 Ollama 时提示最多约 3 分钟）。
+6. **Categorize 的结果**：
+   - 最上面一行数字卡片：CSV 行数、待确认、转账、文件数；下面紧接着醒目的下载按钮（带文件名）。
+   - 文件：表格（第几个文件、账户、行数），出错的文件一行红色说明。
+   - 警告：黄色提示框；未输出的转入单独一小段，说明原因。
+   - 各来源笔数：小表格，可展开。
+   - 导入 MoneyWiz 的提示：编号步骤（日期格式选 `YYYY-MM-DD`、重复用 Clear & Reconcile、搜 `[Review]`）。
+7. **Update history 的结果**：成功时一行卡片（账户、商户、行数的前后变化）；每个账户一行的表格（行数、匹配、±3 天内、未匹配、跳过或错误）；失败时红色提示框写明 “Nothing changed” 和原因。
+8. **逻辑**：新的显示用数据（卡片、表格行、已用时间的格式）写在 `src/lib/format.ts`，用 Vitest 测试；组件只负责展示。文件仍只按序号显示，不显示文件名。
+9. **Dock 图标**（2026-12-03 决定）：开机后 Docker Desktop、容器（`unless-stopped`）和 Ollama（`brew services`）都已自动运行，“一键启动”就是把网页加到 Dock（Safari“文件 → 添加到程序坞”）。为此加上 `manifest.webmanifest`（名称 My Accountant、独立窗口、主题色）、SVG 图标和 PNG 的 `apple-touch-icon`，都放在 `public/`，同源，不用改 CSP。备选（未采用）：启动脚本先开 Docker 再 `docker compose up -d` 再打开网页，适合不想让 Docker 常驻时。
+
+**试看方式**：用 `config/*.example.json` 的示例账户和虚构流水，另起一个 server（临时的 `CONFIG_DIR`、`DATA_DIR`，不碰真实数据），在无头浏览器里截图：桌面和手机宽度、深色和浅色，空页面、处理中、成功、部分失败、警告各一张。截图放 `agent-context/`。
+
+**验收标准**
+
+- 截图里上述问题都解决了；你在浏览器里用真实流水和账本各走一遍，觉得清楚、好用。
+- Vitest、svelte-check、prettier、构建通过；`docker compose up -d --build` 后正常。
+- 功能不变；接口只新增 `/api/status.files`，原有字段不变（server 测试只为这个字段改动）。
+
 ## Backlog
 
 - 待确认交易的确认结果写回 `history.json`，下次直接命中。
@@ -714,11 +782,8 @@ flowchart LR
 - 合并多家银行数据训练一个模型。
 - 比较其他本地模型（2026-11-24）：阶段 4 先用已有的 `qwen3.6:35b`。以后在商户分组评估集上比较 Gemma 4 26B、Qwen 3.6 27B dense（GGUF 版本支持 JSON schema）等，按准确率选，再看速度以及能否与简报 agent 共用同一个模型（64 GB 内存同时加载两个模型会比较紧）。模型由 `OLLAMA_MODEL` 决定，换模型不用改代码。
 - 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm。
-- 依赖版本精确锁定（2026-11-29）：现在的依赖版本不是精确版本，要全部改成精确版本，不再用 `^`、`~`、`latest`。范围：
-  - 各 `package.json` 的依赖（约 48 处 `^`/`~`），改成 `yarn.lock` 里实际安装的版本，安装时冻结 lockfile（`yarn install --frozen-lockfile`）；
-  - 包管理器版本写进根 `package.json` 的 `packageManager`，Node 版本也固定；
-  - Docker 基础镜像写到补丁版本（`node:24-slim`、`nginx-unprivileged:1.28-alpine` 等），`transaction-modeller` 不再用 `latest`，其中 `pip install` 的包也锁版本；
-  - 改完重建镜像并确认容器能启动，全部测试通过。
+- 没见过的商户先上网查（2026-12-03 你提出）：阶段 3 验收时没见过的健身房、服装店被 ONNX 判成 Dining，因为分类器只看到 payee 字符串。做法：只查交给第 3 层的商户，清理掉卡号、分店号和前缀后用商户名搜索，把结果的标题和摘要作为不可信的参考放进 Ollama 的提示（ONNX 不变），结果缓存在 `data/`，每个商户只查一次；超时或没配置就跳过。隐私：只发商户名（不发金额、日期、账号、账户名），像人名或转账的 payee 不查，默认关闭、配置了搜索服务的密钥才开启，页头显示是否开启。搜索服务待调研（Google Custom Search 可能已不对新用户开放；Brave Search API、Ollama 的网页搜索 API、本地 SearXNG 等，比较价格、额度和隐私）。用商户分组的评估集比较查与不查的准确率，有提升才上线。阶段 9 之后单独规划。
+- `@types/node` 是 22.x，运行时是 Node 24（阶段 8 审查发现，2026-12-03）：升级到 24.x，跑类型检查。
 
 ## 待你决定 / 确认
 

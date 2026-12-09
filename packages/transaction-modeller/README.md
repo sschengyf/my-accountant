@@ -31,6 +31,18 @@ docker run --rm -v $(pwd):/app:ro -v <data>/eval:/eval -v transaction-modeller-c
 docker build -t transaction-modeller .
 ```
 
+The base image is a dated tag and `constraints.txt` holds the exact version of every Python package pip installs (the `Dockerfile` lists only the names), so a rebuild gives the same training environment. It was frozen on linux/arm64. To upgrade:
+
+- One package: change its line in `constraints.txt` (and any dependency pip says no longer fits), rebuild.
+- Everything, or a new base tag: change the tag in the `Dockerfile`, build with `--build-arg PIP_CONSTRAINTS=` (the newest versions), then write the image's `pip freeze` lines with `==` into `constraints.txt`:
+
+  ```sh
+  docker build --build-arg PIP_CONSTRAINTS= -t transaction-modeller .
+  docker run --rm --entrypoint pip transaction-modeller freeze | grep '==' > constraints.txt   # then add back the header comment
+  ```
+
+Either way, rerun `eval-all` and compare the report with the last one.
+
 ### Run docker container with prior image
 
 ```sh

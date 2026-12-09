@@ -24,6 +24,15 @@ const statusLine = <T>(name: string, state: FileState<T>, describe: (value: T) =
       ? `${name}: missing`
       : `${name}: invalid (${state.error})`;
 
+// Each file's state by name, for clients that show it without reading the status lines.
+export type SourceState = { name: string; state: FileState<unknown>['status'] };
+
+export const sourceStates = (sources: PipelineSources): SourceState[] => [
+  { name: 'accounts.json', state: sources.accounts.status },
+  { name: 'categories.json', state: sources.categories.status },
+  { name: 'history.json', state: sources.history.status },
+];
+
 // One line per file for the startup log: counts only, no content.
 export const sourceStatus = (sources: PipelineSources): string[] => [
   statusLine('accounts.json', sources.accounts, (c) => `${c.accounts.length} accounts`),

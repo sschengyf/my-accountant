@@ -21,6 +21,7 @@ const deps = (overrides: Partial<AppDeps> = {}): AppDeps => ({
   }),
   status: async () => ({
     status: ['history.json: loaded'],
+    files: [{ name: 'history.json', state: 'loaded' }],
     ollama: { model: 'mock-model', reachable: false },
   }),
   log: () => {},
@@ -54,6 +55,7 @@ describe('createApp', () => {
     const response = await fetch(`${base}/api/status`);
     expect(await response.json()).toEqual({
       status: ['history.json: loaded'],
+      files: [{ name: 'history.json', state: 'loaded' }],
       ollama: { model: 'mock-model', reachable: false },
     });
   });

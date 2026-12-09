@@ -1,0 +1,129 @@
+/* Shared tokens and patterns on top of Pico. Component-specific styles live in the components. */
+:root {
+  --page-width: 48rem;
+  --tone-ok: #1a7f37;
+  --tone-ok-bg: #dafbe1;
+  --tone-warn: #9a6700;
+  --tone-warn-bg: #fff8c5;
+  --tone-problem: #cf222e;
+  --tone-problem-bg: #ffebe9;
+  --tone-muted: var(--pico-muted-color);
+  --tone-muted-bg: var(--pico-card-sectioning-background-color);
+  --radius: 0.75rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --tone-ok: #3fb950;
+    --tone-ok-bg: rgba(46, 160, 67, 0.15);
+    --tone-warn: #d29922;
+    --tone-warn-bg: rgba(187, 128, 9, 0.15);
+    --tone-problem: #f85149;
+    --tone-problem-bg: rgba(248, 81, 73, 0.15);
+  }
+}
+
+body {
+  background: var(--pico-background-color);
+}
+
+/* Tones for text and for boxes. */
+.tone-ok {
+  --tone: var(--tone-ok);
+  --tone-bg: var(--tone-ok-bg);
+}
+.tone-warn {
+  --tone: var(--tone-warn);
+  --tone-bg: var(--tone-warn-bg);
+}
+.tone-problem {
+  --tone: var(--tone-problem);
+  --tone-bg: var(--tone-problem-bg);
+}
+.tone-muted {
+  --tone: var(--tone-muted);
+  --tone-bg: var(--tone-muted-bg);
+}
+
+.alert {
+  border-left: 4px solid var(--tone);
+  background: var(--tone-bg);
+  border-radius: var(--pico-border-radius);
+  padding: 0.75rem 1rem;
+  margin-bottom: var(--pico-spacing);
+}
+.alert > :last-child {
+  margin-bottom: 0;
+}
+.alert ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}
+.alert li {
+  list-style: disc;
+}
+
+/* Cards in the page column. */
+article {
+  border-radius: var(--radius);
+}
+article h3 {
+  font-size: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.lead {
+  color: var(--pico-muted-color);
+  margin-bottom: var(--pico-spacing);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+.table-wrap table {
+  margin-bottom: 0;
+}
+td.num,
+th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  width: auto;
+  color: var(--pico-primary);
+  text-decoration: underline;
+  font-size: inherit;
+}
+
+/* A page's main button with its hint, and the result below it. */
+.run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.run button {
+  margin: 0;
+  min-width: 10rem;
+}
+.run small {
+  color: var(--pico-muted-color);
+}
+.result {
+  margin-top: 1.5rem;
+}
+
+/* Narrow screens: tables keep every column visible. */
+@media (max-width: 576px) {
+  .table-wrap th,
+  .table-wrap td {
+    padding: 0.5rem 0.35rem;
+    font-size: 0.85rem;
+  }
+}

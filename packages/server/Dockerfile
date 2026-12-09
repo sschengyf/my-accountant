@@ -2,7 +2,7 @@
 #   docker compose build   (or docker build -f packages/server/Dockerfile .)
 # Config, data and models are mounted at run time (docker-compose.yml); none of them is in the image.
 
-FROM node:24-slim AS manifests
+FROM node:24.23.0-slim AS manifests
 WORKDIR /app
 COPY package.json yarn.lock tsconfig.base.json ./
 COPY packages/js-bank-statement-core/package.json packages/js-bank-statement-core/
@@ -26,7 +26,7 @@ RUN node packages/js-bank-statement-categorizer/scripts/download-model.js
 FROM manifests AS production-deps
 RUN yarn install --frozen-lockfile --production && yarn cache clean
 
-FROM node:24-slim
+FROM node:24.23.0-slim
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3001 \

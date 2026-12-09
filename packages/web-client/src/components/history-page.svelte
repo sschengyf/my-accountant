@@ -1,7 +1,9 @@
 <script lang="ts">
   import { refreshHistory, type HistoryResult } from '../lib/api';
-  import { accountLine, historyChanges } from '../lib/format';
+  import { accountRows, elapsed, historyCards } from '../lib/format';
+  import { stopwatch } from '../lib/stopwatch.svelte';
   import FileDrop from './file-drop.svelte';
+  import StatCards from './stat-cards.svelte';
 
   type Props = { onrefreshed: () => void };
   let { onrefreshed }: Props = $props();
@@ -9,79 +11,129 @@
   let ledger = $state<File | null>(null);
   let busy = $state(false);
   let result = $state<HistoryResult | null>(null);
+  const clock = stopwatch();
 
   async function run() {
     if (!ledger) return;
     busy = true;
+    clock.start();
     result = null;
     try {
       result = await refreshHistory(ledger);
       if (result.ok) onrefreshed();
     } finally {
       busy = false;
+      clock.stop();
     }
   }
 
   function choose([file]: File[]) {
-    ledger = file;
+    ledger = file ?? null;
     result = null;
   }
 </script>
 
 <article>
-  <header>
-    <h2>Update history</h2>
-    <p>
-      After fixing and confirming the transactions in MoneyWiz, export the ledger: <strong
-        >all accounts, all dates, dates as YYYY/MM/DD</strong
-      >. The history then learns from it. Nothing changes unless the whole update succeeds; the
-      previous ledger is kept as a backup.
-    </p>
-  </header>
+  <p class="lead">
+    After fixing and confirming the transactions in MoneyWiz, export the ledger and drop it here. The
+    history learns from it, so the next CSV knows your corrections.
+  </p>
+  <p class="export">
+    <span>Export with</span>
+    <span class="chip">All accounts</span>
+    <span class="chip">All dates</span>
+    <span class="chip">Dates as YYYY/MM/DD</span>
+  </p>
 
   <FileDrop
-    label="Drop the MoneyWiz export here, or choose it"
-    chosen={ledger ? 'MoneyWiz export chosen' : 'No export chosen'}
+    label="Drop the MoneyWiz export here"
+    choose="choose the file"
+    chosen={ledger ? 'MoneyWiz export chosen' : ''}
     disabled={busy}
     onfiles={choose}
+    onclear={() => choose([])}
   />
 
-  <button onclick={run} disabled={busy || ledger === null} aria-busy={busy}>
-    {busy ? 'Updating…' : ledger ? 'Update history' : 'Choose the export first'}
-  </button>
+  <div class="run">
+    <button onclick={run} disabled={busy || ledger === null} aria-busy={busy}>
+      {busy ? 'Updating…' : 'Update history'}
+    </button>
+    {#if busy}
+      <small>{elapsed(clock.ms)}</small>
+    {:else}
+      <small>Nothing changes unless the whole update succeeds; the old ledger is kept as a backup.</small>
+    {/if}
+  </div>
 </article>
 
+<div aria-live="polite">
 {#if result}
-  <article>
+  <section class="result" aria-label="Result">
     {#if result.ok}
-      <h3>History updated</h3>
-      <table>
-        <tbody>
-          {#each historyChanges(result.history.before, result.history.after) as row}
-            <tr><td>{row.label}</td><td class="count">{row.value}</td></tr>
-          {/each}
-        </tbody>
-      </table>
+      <div class="alert tone-ok"><strong>History updated.</strong></div>
+      <StatCards cards={historyCards(result.history.before, result.history.after)} />
     {:else}
-      <p class="problem">{result.error}</p>
+      <div class="alert tone-problem"><strong>Nothing changed.</strong> {result.error}</div>
     {/if}
     {#if result.accounts && result.accounts.length > 0}
-      <h3>Accounts</h3>
-      <ul>
-        {#each result.accounts as account}
-          <li class:problem={'error' in account}>{accountLine(account)}</li>
-        {/each}
-      </ul>
+      <article>
+        <h3>Accounts</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th class="num">Rows</th>
+                <th class="num">Matched</th>
+                <th class="num">Unmatched</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each accountRows(result.accounts) as row}
+                <tr class="tone-{row.tone}">
+                  <td>{row.account}</td>
+                  {#if row.note !== undefined}
+                    <td colspan="3" class="note">{row.note}</td>
+                  {:else}
+                    <td class="num">{row.rows}</td>
+                    <td class="num">
+                      {row.matched}
+                      {#if row.near > 0}<small class="near">{row.near} within 3 days</small>{/if}
+                    </td>
+                    <td class="num unmatched">{row.unmatched}</td>
+                  {/if}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </article>
     {/if}
-  </article>
+  </section>
 {/if}
+</div>
 
 <style>
-  .count {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
+  .export {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.9rem;
   }
-  .problem {
-    color: var(--pico-del-color);
+  .chip {
+    padding: 0.1rem 0.6rem;
+    border-radius: 999px;
+    font-weight: 600;
+    background: var(--pico-primary-focus);
+    color: var(--pico-primary);
+  }
+  .near {
+    display: block;
+    color: var(--pico-muted-color);
+  }
+  .note,
+  tr.tone-warn .unmatched {
+    color: var(--tone);
   }
 </style>

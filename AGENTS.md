@@ -45,7 +45,8 @@ General principles (SOLID, pure functions, errors as values) come from the user'
 
 ### Install dependencies
 ```sh
-yarn install
+nvm use        # Node 24.23.0 from .nvmrc
+yarn install --frozen-lockfile
 ```
 
 ### Run the app
@@ -85,9 +86,10 @@ yarn workspace web-client build
 ### Test, typecheck, format
 ```sh
 yarn workspace <package> test
+yarn test:tooling && npx tsc --noEmit -p tooling   # repo-wide checks (exact versions)
 (cd packages/<package> && npx tsc --noEmit -p .)   # the categorizer builds with tsconfig.build.json
 yarn workspace web-client run check                 # svelte-check, in place of tsc (`run`: yarn 1 has its own `check`)
-npx prettier --check "packages/{js-bank-statement-*,server}/{src,test}/**/*.ts" "packages/web-client/src/**/*.ts"
+npx prettier --check "packages/{js-bank-statement-*,server}/{src,test}/**/*.ts" "packages/web-client/src/**/*.ts" "tooling/*.ts"
 ```
 
 ### Run labeller CLI
@@ -145,7 +147,7 @@ Bank statement CSV (ASB / ANZ / Kiwibank)
 
 ### web-client
 
-The UI (`packages/web-client`): Svelte 5 with runes, Vite, Pico.css, no SvelteKit. Two pages, chosen by the URL hash: Categorize (statements → summary → download the CSV) and Update history (MoneyWiz export → per-account counts and the history change). Logic is plain TypeScript in `src/lib/` (`api.ts`, `format.ts`), tested with Vitest; components (`src/components/*.svelte`, kebab-case like every file) only display. Both pages stay mounted, so switching pages keeps a running request's result; the status lives in `app.svelte` and reloads after a history update. Files are shown by position, never by name. In Docker nginx serves the build on port 8080 and proxies `/api` to the server (`nginx.conf`: `Host` passed through, 110 MB bodies, 5-minute timeout, Docker DNS re-resolved every 10 s, a strict Content-Security-Policy).
+The UI (`packages/web-client`): Svelte 5 with runes, Vite, Pico.css, no SvelteKit. Two pages, chosen by the URL hash: Categorize (statements → summary → download the CSV) and Update history (MoneyWiz export → per-account counts and the history change). Logic is plain TypeScript in `src/lib/` (`api.ts`, `format.ts`: cards, table rows, badges, the elapsed time), tested with Vitest; components (`src/components/*.svelte`, kebab-case like every file) only display, with shared styles and tone colours in `src/app.css` and no inline `style` attributes (the CSP blocks them). The status badges read the `files` and `ollama` fields of `/api/status`, never the text of its lines. `public/` has the icon and `manifest.webmanifest` for "Add to Dock". Both pages stay mounted, so switching pages keeps a running request's result; the status lives in `app.svelte` and reloads after a history update. Files are shown by position, never by name. In Docker nginx serves the build on port 8080 and proxies `/api` to the server (`nginx.conf`: `Host` passed through, 110 MB bodies, 5-minute timeout, Docker DNS re-resolved every 10 s, a strict Content-Security-Policy).
 
 ### server
 
@@ -241,6 +243,13 @@ How MoneyWiz behaves when it imports a CSV, verified with made-up data in tempor
 ## Tooling
 
 - Yarn workspaces + Lerna, TypeScript (CommonJS, `tsconfig.base.json`), jest with ts-jest, prettier (`.prettierrc`). No ESLint yet: module boundaries are kept by the `index.ts` rule and code review. Migrating to pnpm / ESM / ESLint is in the `PLAN.md` backlog.
+- Every version is exact, so an upgrade is always a deliberate change of its own:
+  - npm dependencies in every `package.json` (`1.2.3`, never `^`, `~`, `*` or `latest`); installs use the lockfile frozen (`yarn install --frozen-lockfile`).
+  - Yarn in `packageManager` (`yarn@1.22.22`), Node in `engines`, `.nvmrc` and the `node:` images (`24.23.0`). Yarn 1 checks `engines` only on `yarn install` and `yarn add` (it refuses another Node version); other commands run on whatever Node the shell has, so run `nvm use` in the repo or set `nvm alias default 24.23.0`.
+  - Docker base images to the patch version (`node:24.23.0-slim`, `nginx-unprivileged:1.28.2-alpine`) or a dated tag (the Jupyter image). Tags, not digests: an OS-layer rebuild pushed under the same tag is accepted.
+  - Python packages of the modeller: `packages/transaction-modeller/constraints.txt` (the `Dockerfile` lists names only).
+  - `tooling/exact-versions.test.ts` checks all of this except the Python constraints: run `yarn test:tooling` (root jest, `tooling/tsconfig.json`) after changing any `package.json`, `.nvmrc` or `Dockerfile`.
+  - To upgrade, change the version (Node: in `engines`, `.nvmrc` and the Dockerfiles together), run `yarn install` or rebuild the image, and run every check; for the modeller, see its README and rerun `eval-all`.
 - Every change passes, for each touched package: `jest`, `tsc --noEmit`, and `prettier --check`. The web client uses Vitest, `svelte-check` instead of `tsc`, and prettier on its `.ts` files (`.svelte` files are not formatted: that needs `prettier-plugin-svelte`).
 - The web client is ESM (`"type": "module"`, bundler resolution); the Node packages stay CommonJS.
 - A package with shared fixtures in `test/` typechecks with `tsconfig.json` (`src` and `test`, no emit) and builds with `tsconfig.build.json` (`src` without tests). The categorizer does this.
