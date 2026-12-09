@@ -735,6 +735,44 @@ flowchart LR
 - 所有包的测试、类型检查、prettier 和 `yarn lerna run build` 通过；`docker compose up -d --build` 后网页照常工作。
 - `transaction-modeller` 镜像能构建，`eval-all` 的结果和改之前的基线相同。如果 torch 版本和以前不同，在这里记下差异。
 
+### 阶段 9：网页客户端的界面改进
+
+状态：代码完成（2026-12-03），待你验收。实现说明：
+- 偏离计划的一处：状态栏要标出配置文件的问题，但客户端不能去解析状态行的文字，所以 `/api/status` 加了 `files`（每个文件的 `loaded` / `missing` / `invalid`，来自 categorizer 新的 `sourceStates`）。只是新增字段，原有字段不变。
+- 状态栏三个标签：Server、Ollama（模型名 / not answering, ONNX only / off）、配置和历史（都加载了，或者哪个文件缺失、无效；旧版 server 没有 `files` 时显示 unknown，不当作出错）。和计划第 2 点不同，标签上不显示历史的账户数和商户数：数字只在状态行文字里，客户端不解析文字，所以放在 Details 里（默认收起）。
+- 处理中的提示：已用时间；只有 Ollama 正在响应时才加“最多约 3 分钟”。计时器是 `src/lib/stopwatch.svelte.ts`，两个页面共用。
+- server 每次 `/api/status` 只读一次配置和历史文件，状态行和 `files` 来自同一次读取（categorizer 的 `statusReport`）。
+- 结果：Categorize 是四张数字卡片（CSV 行数、待确认、转账、文件）加下载按钮，警告是黄色框，文件是表格，来源笔数收进可展开的一行，导入步骤编号；Update history 是成功或失败的提示框、三张卡片（带变化）和账户表格（±3 天的匹配数并进 Matched 列，窄屏放得下）。
+- 截图用虚构数据：示例配置的账户改名为 `ASB Mock Company`、`Kiwibank Mock Everyday`（账户名要以银行名开头才保存流水），另起 server 用临时目录；截图在 `agent-context/ui-before/`、`ui-after/`。
+- nginx 给 `manifest.webmanifest` 指定了 `application/manifest+json`（nginx 不认这个扩展名，又开了 nosniff）。
+
+功能不变，只改布局和样式（2026-12-03 你提出：功能没问题，但 layout 太粗糙）。接口只新增 `/api/status` 的 `files`（见实现说明），其余不改。继续用 Pico.css，不加 UI 组件库；页面特有的样式写在组件里，共用的颜色和间距写成 CSS 变量，深色和浅色跟随系统。界面仍是英文。
+
+现在的问题（截图看到的）：状态栏把配置文件的加载状态原样列出来，Ollama 重复一行，Refresh 单独占一行；导航看不出当前页面；拖放区文字居中而选择按钮靠左，虚线框几乎看不见；主按钮禁用时写着 "Choose statements first"，像能点；桌面上内容铺满约 1200px，行太长；结果是一串标题、列表和表格，下载按钮在最底下。
+
+1. **整体**：内容居中，最大宽度约 760px；页头是应用名加两个分段式标签（Categorize / Update history），当前页面明显高亮。手机宽度（390px）下一列排列。
+2. **状态栏**：一行小标签：Server、Ollama（on: 模型名 / not answering / off）、History（账户数、商户数）。配置文件有问题时（缺失、校验失败）对应标签变成警告色。完整的状态行放在可展开的 “Details” 里，默认收起。Refresh 是标签行末尾的小按钮。
+3. **每页的结构**：一句说明 → 拖放区 → 主按钮 → 结果。页面标题不再重复导航里的名字，说明文字缩短，导出要求（all accounts、all dates、`YYYY/MM/DD`）在 Update history 页做成醒目的一行。
+4. **拖放区**：更大、居中，有图标（内联 SVG）；“choose files” 是区内的按钮，隐藏浏览器自带的文件输入框；选好后显示 “3 statements chosen” 和 Clear；拖动经过时高亮。
+5. **主按钮**：文字固定（Categorize / Update history），没选文件时禁用。处理中显示已用时间（例如 “Categorizing… 0:42”，开 Ollama 时提示最多约 3 分钟）。
+6. **Categorize 的结果**：
+   - 最上面一行数字卡片：CSV 行数、待确认、转账、文件数；下面紧接着醒目的下载按钮（带文件名）。
+   - 文件：表格（第几个文件、账户、行数），出错的文件一行红色说明。
+   - 警告：黄色提示框；未输出的转入单独一小段，说明原因。
+   - 各来源笔数：小表格，可展开。
+   - 导入 MoneyWiz 的提示：编号步骤（日期格式选 `YYYY-MM-DD`、重复用 Clear & Reconcile、搜 `[Review]`）。
+7. **Update history 的结果**：成功时一行卡片（账户、商户、行数的前后变化）；每个账户一行的表格（行数、匹配、±3 天内、未匹配、跳过或错误）；失败时红色提示框写明 “Nothing changed” 和原因。
+8. **逻辑**：新的显示用数据（卡片、表格行、已用时间的格式）写在 `src/lib/format.ts`，用 Vitest 测试；组件只负责展示。文件仍只按序号显示，不显示文件名。
+9. **Dock 图标**（2026-12-03 决定）：开机后 Docker Desktop、容器（`unless-stopped`）和 Ollama（`brew services`）都已自动运行，“一键启动”就是把网页加到 Dock（Safari“文件 → 添加到程序坞”）。为此加上 `manifest.webmanifest`（名称 My Accountant、独立窗口、主题色）、SVG 图标和 PNG 的 `apple-touch-icon`，都放在 `public/`，同源，不用改 CSP。备选（未采用）：启动脚本先开 Docker 再 `docker compose up -d` 再打开网页，适合不想让 Docker 常驻时。
+
+**试看方式**：用 `config/*.example.json` 的示例账户和虚构流水，另起一个 server（临时的 `CONFIG_DIR`、`DATA_DIR`，不碰真实数据），在无头浏览器里截图：桌面和手机宽度、深色和浅色，空页面、处理中、成功、部分失败、警告各一张。截图放 `agent-context/`。
+
+**验收标准**
+
+- 截图里上述问题都解决了；你在浏览器里用真实流水和账本各走一遍，觉得清楚、好用。
+- Vitest、svelte-check、prettier、构建通过；`docker compose up -d --build` 后正常。
+- 功能不变；接口只新增 `/api/status.files`，原有字段不变（server 测试只为这个字段改动）。
+
 ## Backlog
 
 - 待确认交易的确认结果写回 `history.json`，下次直接命中。
@@ -744,6 +782,7 @@ flowchart LR
 - 合并多家银行数据训练一个模型。
 - 比较其他本地模型（2026-11-24）：阶段 4 先用已有的 `qwen3.6:35b`。以后在商户分组评估集上比较 Gemma 4 26B、Qwen 3.6 27B dense（GGUF 版本支持 JSON schema）等，按准确率选，再看速度以及能否与简报 agent 共用同一个模型（64 GB 内存同时加载两个模型会比较紧）。模型由 `OLLAMA_MODEL` 决定，换模型不用改代码。
 - 工具链迁移：先引入 ESLint 及模块边界规则，再考虑 ESM、pnpm。
+- 没见过的商户先上网查（2026-12-03 你提出）：阶段 3 验收时没见过的健身房、服装店被 ONNX 判成 Dining，因为分类器只看到 payee 字符串。做法：只查交给第 3 层的商户，清理掉卡号、分店号和前缀后用商户名搜索，把结果的标题和摘要作为不可信的参考放进 Ollama 的提示（ONNX 不变），结果缓存在 `data/`，每个商户只查一次；超时或没配置就跳过。隐私：只发商户名（不发金额、日期、账号、账户名），像人名或转账的 payee 不查，默认关闭、配置了搜索服务的密钥才开启，页头显示是否开启。搜索服务待调研（Google Custom Search 可能已不对新用户开放；Brave Search API、Ollama 的网页搜索 API、本地 SearXNG 等，比较价格、额度和隐私）。用商户分组的评估集比较查与不查的准确率，有提升才上线。阶段 9 之后单独规划。
 - `@types/node` 是 22.x，运行时是 Node 24（阶段 8 审查发现，2026-12-03）：升级到 24.x，跑类型检查。
 
 ## 待你决定 / 确认
